@@ -10,8 +10,10 @@
       <div class="mx-auto col-md-8 col-12">
         <div class="search-box">
           <input autocomplete="off" type="text" id="search" #search aria-label="Search" (keyup.enter)="selectFirstChannel()" style="width: 100%" class="form-control"
-            [placeholder]="anyXtream() && filters?.view_type === viewModeEnum.All && chkLiveStream && !filters?.series_id
+            [style.padding-right]="footballOpen ? '1rem' : null"
+            [placeholder]="footballOpen ? 'Search all channels, teams and shows...' : anyXtream() && filters?.view_type === viewModeEnum.All && chkLiveStream && !filters?.series_id
               ? 'Search shows, teams or channels...' : 'Type to search...'" />
+          <ng-container *ngIf="!footballOpen">
           <svg (click)="toggleKeywords()" *ngIf="!filters?.use_keywords" class="keyword-search-icon"
             xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
             <title>Search By Keywords</title>
@@ -45,33 +47,37 @@
               [disabled]="filters?.view_type == viewModeEnum.Categories">Unfavorite all</button>
           </mat-menu>
           <app-sort-button></app-sort-button>
+          </ng-container>
         </div>
       </div>
     </div>
 
-    <div class="btn-group mx-auto d-block mb-3" style="width: fit-content">
-      <button id="viewMode-0" (click)="switchMode(viewModeEnum.All)" class="btn btn-primary"
+    <div class="views btn-group mx-auto d-flex flex-wrap mb-3" style="width: fit-content">
+      <button id="viewMode-0" (click)="switchMode(viewModeEnum.Football)" class="btn btn-primary"
+        [class.active]="footballOpen">Football</button>
+      <button id="viewMode-1" (click)="switchMode(viewModeEnum.All)" class="btn btn-primary"
         [ngClass]="{ active: filters?.view_type == viewModeEnum.All }">
         All
       </button>
-      <button id="viewMode-1" (click)="switchMode(viewModeEnum.Categories)" class="btn btn-primary"
+      <button id="viewMode-2" (click)="switchMode(viewModeEnum.Categories)" class="btn btn-primary"
         [ngClass]="{ active: filters?.view_type == viewModeEnum.Categories }">
         Categories
       </button>
-      <button id="viewMode-2" (click)="switchMode(viewModeEnum.History)" class="btn btn-primary"
+      <button id="viewMode-3" (click)="switchMode(viewModeEnum.History)" class="btn btn-primary"
         [ngClass]="{ active: filters?.view_type == viewModeEnum.History }">
         History
       </button>
-      <button id="viewMode-3" (click)="switchMode(viewModeEnum.Favorites)" class="btn btn-primary"
+      <button id="viewMode-4" (click)="switchMode(viewModeEnum.Favorites)" class="btn btn-primary"
         [ngClass]="{ active: filters?.view_type == viewModeEnum.Favorites }">
         Favorites
       </button>
-      <button id="viewMode-4" (click)="switchMode(viewModeEnum.Hidden)" class="btn btn-primary"
+      <button id="viewMode-5" (click)="switchMode(viewModeEnum.Hidden)" class="btn btn-primary"
         [ngClass]="{ active: filters?.view_type == viewModeEnum.Hidden }">
         Hidden
       </button>
     </div>
 
+    <app-football *ngIf="footballOpen" (find)="findChannel($event)"></app-football>
     <div class="mx-auto filterBox" style="margin-bottom: 1rem" *ngIf="filtersVisible()" @fadeInOut>
       <div class="form-check form-check-inline form-switch">
         <input [(ngModel)]="chkLiveStream" (ngModelChange)="updateMediaTypes(mediaTypeEnum.livestream)"

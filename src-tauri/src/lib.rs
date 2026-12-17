@@ -21,6 +21,7 @@ use {
 
 pub mod bulk_action_type;
 pub mod epg;
+mod football;
 mod guide;
 pub mod log;
 pub mod m3u;
@@ -98,6 +99,8 @@ pub fn run() {
             update_source,
             get_epg,
             guide::search_programmes,
+            football::football_schedule,
+            football::football_streams,
             download,
             add_epg,
             remove_epg,

@@ -43,7 +43,8 @@
       <span>Default view</span>
     </div>
     <div class="col">
-      <select (ngModelChange)="updateSettings()" [(ngModel)]="settings.default_view" class="form-control">
+      <select (ngModelChange)="setDefaultView($event)" [ngModel]="defaultView" class="form-control">
+          <option [ngValue]="viewModeEnum.Football">Football</option>
         <option [ngValue]="viewModeEnum.All">All</option>
         <option [ngValue]="viewModeEnum.Categories">Categories</option>
         <option [ngValue]="viewModeEnum.Favorites">Favorites</option>

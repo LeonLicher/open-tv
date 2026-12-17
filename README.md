@@ -1,5 +1,13 @@
 # Fred TV (Formerly Open TV)
 
+## Football dashboard
+
+This fork opens on **Football**. Matchday lists games in progress first, followed by kickoffs for today and the next two days. Filter by Bundesliga, 2. Bundesliga, UEFA Champions League, DFB-Pokal or Premier League. Times are local and scores stay hidden. **All** and the search bar open the regular catalogue. Change the startup screen in **Settings → Default view**.
+
+The desktop app fetches public fixtures from ESPN and team crests from ESPN's image service. It checks live fixtures every minute and caches the other schedules for 15 minutes. This unofficial feed can change or be unavailable. No provider details or search queries go to ESPN.
+
+**Watch** appears when a current Xtream guide title or subtitle identifies both teams in a single match. The player prefers channels marked DE, then the best advertised quality, and retries other matched streams on failure. Incomplete listings or different spellings can prevent a match. **Find channel** searches for the home team. A listing does not guarantee playback.
+
 ## Finding live TV in this fork
 
 Live channel tiles show **NOW**, the current programme, local start and end times, and a progress bar when your Xtream provider supplies listings. The app checks the guide in the background while you browse All, Favorites, History or a category. If a listing is missing, hover over the tile or focus it with the keyboard for a moment to check the individual channel guide. Times follow the provider's schedule and can differ from the broadcast.

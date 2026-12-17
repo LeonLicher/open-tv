@@ -8,6 +8,7 @@ import {
   ViewChild,
 } from "@angular/core";
 import { MatMenuTrigger } from "@angular/material/menu";
+import { StreamPlayer } from "../stream-player";
 import { Channel } from "../models/channel";
 import { MemoryService } from "../memory.service";
 import { MediaType } from "../models/mediaType";
@@ -54,9 +55,9 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   @ViewChild(MatMenuTrigger, { static: true }) matMenuTrigger!: MatMenuTrigger;
   menuTopLeftPosition = { x: 0, y: 0 };
   showImage: boolean = true;
-  starting: boolean = false;
-  activeStream?: Channel;
-  private cancelled = false;
+  private player = new StreamPlayer(this.toastr, this.error);
+  get starting() { return this.player.starting; }
+  get activeStream() { return this.player.activeStream; }
   private destroyed = false;
 
   get streamLabel(): string {
@@ -143,15 +144,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   async click(record = false) {
-    if (this.starting === true) {
-      try {
-        this.cancelled = true;
-        await invoke("cancel_play", { sourceId: this.activeStream?.source_id, channelId: this.activeStream?.id });
-      } catch (e) {
-        this.error.handleError(e);
-      }
-      return;
-    }
+    if (this.starting) return this.player.stop();
     if (
       this.channel?.media_type == MediaType.serie ||
       this.channel?.media_type == MediaType.group ||
@@ -190,35 +183,8 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       if (!file) return;
     }
     if (!this.channel) return;
-    this.starting = true;
-    this.cancelled = false;
     this.memory.SetFocus.next(this.id);
-    // Keep recordings on one stream and never retry after a normal player exit.
-    const { alternatives, base_name, programme, ...primary } = this.channel;
-    const streams = record ? [primary] : [primary, ...(alternatives ?? [])];
-    try {
-      for (const [index, channel] of streams.entries()) {
-        this.activeStream = channel;
-        try {
-          await invoke("play", { channel, record, recordPath: file });
-        } catch (e) {
-          if (this.cancelled || this.destroyed) return;
-          if (index + 1 === streams.length) {
-            this.error.handleError(e);
-            return;
-          }
-          this.toastr.info("Trying " + streams[index + 1].name);
-          continue;
-        }
-        await invoke("add_last_watched", { id: channel.id });
-        break;
-      }
-    } catch (e) {
-      this.error.handleError(e);
-    } finally {
-      this.activeStream = undefined;
-      this.starting = false;
-    }
+    await this.player.play(this.channel, record, file);
   }
 
   onRightClick(event: MouseEvent) {
@@ -532,6 +498,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.player.destroy();
     this.cancelGuideCheck();
     this.subscriptions.forEach((x) => x.unsubscribe());
   }

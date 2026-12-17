@@ -1,0 +1,118 @@
+.board {
+  max-width: 860px;
+  padding-top: 6px;
+}
+
+.muted, .meta {
+  color: #b6c1ce;
+}
+
+.refresh, .competitions button {
+  background: #2b3037;
+  border: 1px solid #444d58;
+  border-radius: 2rem;
+  color: #e4e9ef;
+  padding: 5px 11px;
+  font-size: .79rem;
+}
+
+.refresh {
+  padding: 6px;
+  line-height: 1;
+}
+
+.competitions button:hover, .refresh:hover {
+  border-color: #9cbeee;
+}
+
+.competitions [aria-pressed=true] {
+  background: #d7e7ff;
+  color: #15325c;
+  border-color: transparent;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8290a1;
+}
+
+.dot.on {
+  background: #ff607b;
+  box-shadow: 0 0 0 4px #ff607b1f;
+}
+
+.empty, .live, .day {
+  background: #292e35;
+  border: 1px solid #39424b;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.live {
+  background: linear-gradient(110deg, #253b47, #27303d);
+  border-color: #3a6470;
+}
+
+.watch {
+  color: #092f2b;
+  background: #75eac8;
+}
+
+.watch:hover {
+  background: #a0ffdf;
+}
+
+.date {
+  background: #333b45;
+  font-size: .84rem;
+  font-weight: 600;
+}
+
+.card-row + .card-row {
+  border-top: 1px solid #3a414b;
+}
+
+.meta {
+  padding: 9px 16px 0;
+  font-size: .74rem;
+}
+
+.meta strong {
+  color: #ff92a7;
+  letter-spacing: .08em;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 32px 64px 32px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px 13px;
+  font-size: clamp(.85rem, 2vw, 1rem);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.crest, time {
+  text-align: center;
+}
+
+.crest img {
+  object-fit: contain;
+}
+
+time {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.1rem;
+}
+
+@media (max-width: 520px) {
+  .pair {
+    gap: 5px;
+    grid-template-columns: 1fr 24px 54px 24px 1fr;
+    padding-inline: 5px;
+  }
+  .crest img { width: 24px; height: 24px; }
+}

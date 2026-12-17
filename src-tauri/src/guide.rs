@@ -257,6 +257,38 @@ pub async fn search_programmes(
         .map_err(|_| "TV guide unavailable".to_owned())
 }
 
+async fn cached_guide(cache: &mut HashMap<i64, Guide>, source: Source) -> Result<&Guide> {
+    let id = source.id.context("Missing source id")?;
+    let source_updated = source.last_updated;
+    if cache.get(&id).is_none_or(|g| {
+        g.source_updated != source_updated
+            || g.loaded.elapsed().as_secs() >= if g.programmes.is_empty() { 60 } else { 3600 }
+    }) {
+        let programmes = download(source).await.unwrap_or_default();
+        cache.insert(
+            id,
+            Guide {
+                source_updated,
+                loaded: Instant::now(),
+                programmes,
+            },
+        );
+    }
+    Ok(&cache[&id])
+}
+
+pub(crate) async fn current_titles(source: Source, mut visit: impl FnMut(u64, &str)) -> Result<()> {
+    let mut cache = CACHE.lock().await;
+    let guide = cached_guide(&mut cache, source).await?;
+    let now = Utc::now().timestamp();
+    for (&id, listings) in &guide.programmes {
+        if let Some(item) = listings.iter().find(|p| p.start <= now && now < p.stop) {
+            visit(id, &item.title);
+        }
+    }
+    Ok(())
+}
+
 async fn search(query: &str, grouped: bool, tiles: &[GuideTile]) -> Result<Results> {
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
@@ -275,22 +307,7 @@ async fn search(query: &str, grouped: bool, tiles: &[GuideTile]) -> Result<Resul
         if words.is_empty() && !tiles.iter().any(|tile| tile.source_id == id) {
             continue;
         }
-        let source_updated = source.last_updated;
-        if cache.get(&id).is_none_or(|g| {
-            g.source_updated != source_updated
-                || g.loaded.elapsed().as_secs() >= if g.programmes.is_empty() { 60 } else { 3600 }
-        }) {
-            let programmes = download(source).await.unwrap_or_default();
-            cache.insert(
-                id,
-                Guide {
-                    source_updated,
-                    loaded: Instant::now(),
-                    programmes,
-                },
-            );
-        }
-        let guide = &cache[&id];
+        let guide = cached_guide(&mut cache, source).await?;
         results.unavailable |= guide.programmes.is_empty();
         let now = Utc::now().timestamp();
         append_now_playing(id, guide, tiles, now, &mut results.now_playing);

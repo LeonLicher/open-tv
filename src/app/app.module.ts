@@ -14,6 +14,7 @@ import { LoadingComponent } from './loading/loading.component';
 import { SourceNameExistsValidator } from './setup/validators/source-name-exists-validator.directive';
 import { NotEmptyValidatorDirective } from './setup/validators/not-empty-validator.directive';
 import { ConfirmModalComponent } from './setup/confirm-modal/confirm-modal.component';
+import { FootballComponent } from "./football/football.component";
 import { HomeComponent } from './home/home.component';
 import { ChannelTileComponent } from './channel-tile/channel-tile.component';
 import { SettingsComponent } from './settings/settings.component';
@@ -46,6 +47,7 @@ import { TimeUntilPipe } from './pipes/time-until.pipe';
     NotEmptyValidatorDirective,
     ConfirmModalComponent,
     HomeComponent,
+    FootballComponent,
     ChannelTileComponent,
     SettingsComponent,
     SourceTileComponent,

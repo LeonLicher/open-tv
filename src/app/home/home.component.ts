@@ -17,7 +17,7 @@ import {
 } from "rxjs";
 import { MemoryService } from "../memory.service";
 import { Channel } from "../models/channel";
-import { ViewMode } from "../models/viewMode";
+import { startupView, ViewMode } from "../models/viewMode";
 import { MediaType } from "../models/mediaType";
 import { ToastrService } from "ngx-toastr";
 import { FocusArea, FocusAreaPrefix } from "../models/focusArea";
@@ -164,7 +164,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           }
           this.filters = {
             source_ids: Array.from(this.memory.Sources.keys()),
-            view_type: settings.default_view ?? ViewMode.All,
+            view_type: startupView(settings.default_view),
             media_types: [MediaType.livestream, MediaType.movie, MediaType.serie],
             page: 1,
             use_keywords: false,
@@ -356,6 +356,26 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  get footballOpen() {
+    return this.filters?.view_type === ViewMode.Football;
+  }
+
+  async findChannel(term: string) {
+    if (!this.filters) return;
+    this.filters.view_type = ViewMode.All;
+    this.filters.query = term;
+    this.search.nativeElement.value = term;
+    this.prevSearchValue = term;
+    this.focus = 0;
+    this.focusArea = FocusArea.Tiles;
+    if (!this.chkLiveStream) {
+      this.filters.media_types.push(MediaType.livestream);
+      this.chkLiveStream = true;
+    }
+    await this.load();
+    this.search.nativeElement.select();
+  }
+
   async load(more = false) {
     const filters = this.filters;
     if (!filters || (more && (this.loading || this.reachedMax))) return;
@@ -368,6 +388,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.catalogue = [];
       this.catalogueDone = false;
       this.visibleLimit = this.PAGE_SIZE;
+    }
+    if (this.footballOpen) {
+      this.channels = [];
+      this.channelsVisible = true;
+      this.loading = false;
+      this.reachedMax = true;
+      return;
     }
     const generation = this.generation;
     const page = more ? filters.page + 1 : 1;
@@ -432,6 +459,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         )
         .subscribe(async (term: string) => {
           if (!this.filters || term !== this.search.nativeElement.value) return;
+          if (this.footballOpen) this.filters.view_type = ViewMode.All;
           this.filters.query = term;
           await this.load();
         }),
@@ -545,11 +573,12 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   filtersVisible() {
-    return !this.filters?.series_id;
+    return !!this.filters && !this.footballOpen && !this.filters.series_id;
   }
 
   async switchMode(viewMode: ViewMode) {
-    if (viewMode == this.filters?.view_type) return;
+    if (!this.filters || viewMode == this.filters.view_type) return;
+    this.filters.source_ids = Array.from(this.memory.Sources.keys());
     this.filters!.series_id = undefined;
     this.filters!.group_id = undefined;
     this.filters!.view_type = viewMode;
@@ -636,6 +665,15 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     if (this.memory.currentContextMenu?.menuOpen || this.memory.ModalRef) {
       return;
     }
+    if (this.footballOpen) {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(
+        ".views button, app-football button:not(:disabled)",
+      ));
+      const index = buttons.findIndex(b => b === document.activeElement);
+      const step = key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1;
+      buttons[Math.max(0, Math.min(index + step, buttons.length - 1))]?.focus();
+      return;
+    }
     let tmpFocus = 0;
     switch (key) {
       case "ArrowUp":
@@ -660,7 +698,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.changeFocusArea(false);
     } else if (tmpFocus > goOverSize && this.focusArea == FocusArea.Filters) {
       this.changeFocusArea(true);
-    } else if (tmpFocus > 4 && this.focusArea == FocusArea.ViewMode) {
+    } else if (tmpFocus > 5 && this.focusArea == FocusArea.ViewMode) {
       this.changeFocusArea(true);
     } else if (
       this.focusArea == FocusArea.Tiles &&
@@ -709,7 +747,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       ? 0
       : this.focusArea == FocusArea.Filters
         ? this.lastFilter()
-        : 4;
+        : 5;
     let id = FocusAreaPrefix[this.focusArea] + this.focus;
     document.getElementById(id)?.focus();
   }
@@ -725,11 +763,11 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.goBackHotkey();
       event.preventDefault();
     }
-    if (event.key == "Tab" && !this.memory.ModalRef) {
+    if (event.key == "Tab" && !this.footballOpen && !this.memory.ModalRef) {
       event.preventDefault();
       this.nav(event.shiftKey ? "ShiftTab" : "Tab");
     }
-    if (event.key == "Enter" && this.focusArea == FocusArea.Filters)
+    if (event.key == "Enter" && !this.footballOpen && this.focusArea == FocusArea.Filters)
       (document.activeElement as any).click();
   }
 
@@ -737,7 +775,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     if (!this.channelsVisible) return;
     this.focusArea = FocusArea.Tiles;
     this.focus = 0;
-    document.getElementById("tile-0")?.focus();
+    if (this.footballOpen) document.querySelector<HTMLElement>("app-football button")?.focus();
+    else document.getElementById("tile-0")?.focus();
   }
 
   closeContextMenu() {
@@ -763,7 +802,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async bulkAction(action: BulkActionType) {
     // Bulk operations in SQLite only match names, never programme text.
-    if (this.hasProgrammeMatches || this.guideLoading) return;
+    if (this.footballOpen || this.hasProgrammeMatches || this.guideLoading) return;
     if (this.filters?.series_id && !this.filters?.season) {
       return;
     }

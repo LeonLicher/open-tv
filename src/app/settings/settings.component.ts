@@ -6,7 +6,7 @@ import { Router } from "@angular/router";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Source } from "../models/source";
 import { MemoryService } from "../memory.service";
-import { ViewMode } from "../models/viewMode";
+import { startupView, ViewMode } from "../models/viewMode";
 import { NgbModal } from "@ng-bootstrap/ng-bootstrap";
 import { ConfirmDeleteModalComponent } from "../confirm-delete-modal/confirm-delete-modal.component";
 import { SORT_TYPES, SortType, getSortTypeText } from "../models/sortType";
@@ -77,6 +77,18 @@ export class SettingsComponent {
     this.getSources();
     if (this.memory.XtreamSourceIds.size > 0)
       this.getExpiries();
+  }
+
+  get defaultView() {
+    return startupView(this.settings.default_view);
+  }
+
+  async setDefaultView(view: ViewMode) {
+    localStorage.setItem("footballOnStart", String(view === ViewMode.Football));
+    if (view !== ViewMode.Football) {
+      this.settings.default_view = view;
+      await this.updateSettings();
+    }
   }
 
   getSettings() {
