@@ -48,6 +48,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     private download: DownloadService,
   ) { }
   @Input() channel?: Channel;
+  @Input() guideTime = Date.now() / 1000;
   @Input() id!: number;
   @Input() viewMode: number = 0;
   @ViewChild(MatMenuTrigger, { static: true }) matMenuTrigger!: MatMenuTrigger;
@@ -67,9 +68,55 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     return [quality, count + " streams"].filter(Boolean).join(" / ");
   }
 
+  private guideDelay?: ReturnType<typeof setTimeout>;
+  private retryGuideAfter = 0;
+  private listings: NonNullable<Channel["programme"]>[] = [];
+
+  get currentProgramme() {
+    const show = this.channel?.programme;
+    if (show && show.start <= this.guideTime && this.guideTime < show.stop) return show;
+    return this.listings.find(p => p.start <= this.guideTime && this.guideTime < p.stop);
+  }
+
+  // Some providers only supply listings through the individual channel guide.
+  // Wait for intentional hover or keyboard focus before making that request.
+  checkGuide() {
+    if (this.currentProgramme || this.viewMode === ViewMode.Hidden || !this.showEPG() ||
+        this.channel?.stream_id == null || this.guideDelay || Date.now() < this.retryGuideAfter) return;
+    this.guideDelay = setTimeout(async () => {
+      this.guideDelay = undefined;
+      if (this.currentProgramme || this.starting) return;
+      this.retryGuideAfter = Date.now() + 60000;
+      try {
+        const entries = await invoke<EPG[]>("get_epg", { channel: this.channel });
+        if (this.destroyed) return;
+        this.setListings(entries);
+      } catch {
+        // Guide failures must not interrupt browsing or playback.
+      }
+    }, 750);
+  }
+
+  cancelGuideCheck() {
+    clearTimeout(this.guideDelay);
+    this.guideDelay = undefined;
+  }
+
+  private setListings(entries: EPG[]) {
+    this.listings = entries
+      .filter(e => e.title && e.stop_timestamp > this.guideTime)
+      .map(e => ({ title: e.title, start: e.start_timestamp, stop: e.stop_timestamp }));
+  }
+
+  get programmeProgress(): number {
+    const show = this.currentProgramme;
+    if (!show || show.stop <= show.start) return 0;
+    return Math.max(0, Math.min(100, 100 * (this.guideTime - show.start) / (show.stop - show.start)));
+  }
+
   get tooltip(): string {
     const names = [this.channel?.name, ...(this.channel?.alternatives ?? []).map(c => c.name)];
-    return [this.channel?.programme?.title, ...names].filter(Boolean).join(" / ");
+    return [this.currentProgramme?.title, ...names].filter(Boolean).join(" / ");
   }
   alreadyExistsInFav = false;
   alreadyHidden = false;
@@ -279,6 +326,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   async showEPGModal() {
     try {
       let data: EPG[] = await invoke("get_epg", { channel: this.channel });
+      this.setListings(data);
       if (data.length == 0) {
         this.toastr.info("No EPG data for this channel");
         return;
@@ -484,6 +532,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.cancelGuideCheck();
     this.subscriptions.forEach((x) => x.unsubscribe());
   }
 }

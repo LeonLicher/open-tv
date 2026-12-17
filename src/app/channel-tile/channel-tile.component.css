@@ -3,32 +3,24 @@
   height: 4.5em;
   width: 100%;
   background: #343a40;
-  overflow-y: hidden;
-  overflow-x: hidden;
+  overflow: hidden;
   user-select: none;
   transition: width 0.5s ease-out;
 }
 
 .channel-title-container {
-  margin-left: 10px;
-  margin-right: 10px;
+  margin: 0 10px;
   flex: 1;
   overflow: hidden;
 }
 
 .channel-title {
   font-size: 0.9rem;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
 }
 
 .channel-source {
   font-size: 0.75rem;
   color: #adb5bd;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
 }
 
 .channel-image {
@@ -62,10 +54,7 @@
 
 .playing {
   background: #0048ff;
-  animation-name: pulse;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  animation-duration: 2s;
+  animation: pulse 2s ease-in-out infinite;
 }
 
 .playing:hover {
@@ -90,18 +79,71 @@
   opacity: 25%;
 }
 
-.archive-icon {
+.archive-icon,
+.favorite-icon {
   width: 1.25rem;
   height: 1.25rem;
 }
 
 .favorite-icon {
-  width: 1.25rem;
-  height: 1.25rem;
   color: #ffc107;
 }
+
 .quality-label {
   color: #b6d6ff;
+}
+
+.scheduled {
+  flex-wrap: wrap;
+  height: 8.75rem;
+  align-content: space-between;
+}
+
+.scheduled .image-container {
+  min-width: 2.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.scheduled .channel-title-container {
+  margin: 0 4px 0 0;
+}
+
+.programme {
+  width: 100%;
+  min-width: 0;
+}
+
+.programme-title {
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.15rem;
+  height: 2.3rem;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+
+.programme-time {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  margin: 0.3rem 0;
+  color: #e2e8ef;
+}
+
+.programme-track {
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #ffffff33;
+}
+
+.programme-track > div {
+  height: 100%;
+  background: #74c6ff;
 }
 
 .live-label {

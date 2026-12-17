@@ -82,6 +82,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   readonly PAGE_SIZE = 36;
   private visibleLimit = this.PAGE_SIZE;
   private generation = 0;
+  guideTime = Date.now() / 1000;
+  private guideRequest = 0;
   private guideTimer?: ReturnType<typeof setTimeout>;
   guideLoading = false;
   guideUnavailable = false;
@@ -289,27 +291,68 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.reachedMax = this.catalogueDone && results.length <= this.visibleLimit;
   }
 
-  private async searchGuide(query: string, generation: number) {
-    this.guideLoading = !this.live.length;
+  private async refreshGuide(initial = false) {
+    const filters = this.filters;
+    if (!filters || filters.series_id || filters.view_type === ViewMode.Hidden ||
+        !this.chkLiveStream || !this.anyXtream()) return;
+
+    const term = filters.query?.trim() ?? "";
+    const query = filters.view_type === ViewMode.All && term.length >= 2 ? term : "";
+    const tiles = this.catalogue.flatMap(channel => {
+      if (channel.media_type !== MediaType.livestream || channel.id == null ||
+          channel.source_id == null ||
+          this.memory.Sources.get(channel.source_id)?.source_type !== SourceType.Xtream) return [];
+      const stream_ids = [channel, ...(channel.alternatives ?? [])]
+        .flatMap(c => c.stream_id == null ? [] : [c.stream_id]);
+      return stream_ids.length ? [{ id: channel.id, source_id: channel.source_id, stream_ids }] : [];
+    });
+    if (!query && !tiles.length) return;
+
+    clearTimeout(this.guideTimer);
+    this.guideTime = Date.now() / 1000;
+    const generation = this.generation;
+    const request = ++this.guideRequest;
+    const isCurrent = () => generation === this.generation && request === this.guideRequest;
+    this.guideLoading = !!query && (initial || this.guideLoading);
     try {
-      const result = await invoke<{ channels: Channel[]; unavailable: boolean }>(
-        "search_programmes", { query, groupStreams: this.groupStreams },
-      );
-      if (generation !== this.generation) return;
-      // Preserve the tile and its stop button while the same programme is on air.
+      const result = await invoke<{
+        channels: Channel[];
+        now_playing: Record<number, Channel["programme"]>;
+        unavailable: boolean;
+      }>("search_programmes", { query, groupStreams: this.groupStreams, tiles });
+      if (!isCurrent()) return;
+
+      // Update in place so the tile keeps its focus, player and stop button.
+      for (const channel of this.catalogue) {
+        if (channel.id != null && channel.media_type === MediaType.livestream) {
+          channel.programme = result.now_playing[channel.id];
+        }
+      }
       const previous = new Map(this.live.map(c => [c.id, c]));
       this.live = result.channels.map(c => {
         const old = previous.get(c.id);
-        return old && old.programme?.stop === c.programme?.stop && old.name === c.name ? old : c;
+        if (!old || old.name !== c.name) return c;
+        old.programme = c.programme;
+        return old;
       });
-      this.guideUnavailable = result.unavailable;
+      this.guideUnavailable = !!query && result.unavailable;
       this.mergeResults();
-      // Recheck the local guide when a programme ends or another one starts.
-      this.guideTimer = setTimeout(() => this.searchGuide(query, generation), 60000);
     } catch {
-      if (generation === this.generation) this.guideUnavailable = true;
+      if (isCurrent()) this.guideUnavailable = !!query;
     } finally {
-      if (generation === this.generation) this.guideLoading = false;
+      if (isCurrent()) {
+        this.guideLoading = false;
+        // Recheck the cached guide each minute, or just as a programme ends.
+        const now = Date.now();
+        this.guideTime = now / 1000;
+        let delay = 60000;
+        for (const channel of this.channels) {
+          if (channel.programme && channel.programme.stop > this.guideTime) {
+            delay = Math.min(delay, Math.max(1000, channel.programme.stop * 1000 - now));
+          }
+        }
+        this.guideTimer = setTimeout(() => this.refreshGuide(), delay);
+      }
     }
   }
 
@@ -325,13 +368,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.catalogue = [];
       this.catalogueDone = false;
       this.visibleLimit = this.PAGE_SIZE;
-      const query = filters.query?.trim();
-      if (
-        query && query.length >= 2 && this.anyXtream() && this.chkLiveStream &&
-        filters.view_type === ViewMode.All && !filters.series_id
-      ) {
-        this.searchGuide(query, this.generation);
-      }
     }
     const generation = this.generation;
     const page = more ? filters.page + 1 : 1;
@@ -344,6 +380,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.mergeResults();
       this.channelsVisible = true;
       this.viewType = filters.view_type;
+      void this.refreshGuide(!more);
     } catch (e) {
       if (generation === this.generation) {
         this.channelsVisible = true;

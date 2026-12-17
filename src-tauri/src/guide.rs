@@ -65,7 +65,13 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
     let mut listings: HashMap<String, Vec<Programme>> = HashMap::new();
     let mut current = None;
     let mut title = String::new();
+    let mut subtitle = String::new();
     let mut description = String::new();
+    enum Field {
+        Title,
+        Subtitle,
+        Description,
+    }
     let mut field = None;
     loop {
         match reader.read_event_into(&mut buf)? {
@@ -87,12 +93,14 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                     .filter(|&(a, b)| !id.is_empty() && a < b && b > now && a <= now + 7200)
                     .map(|(a, b)| (id, a, b));
                 title.clear();
+                subtitle.clear();
                 description.clear();
             }
             Event::Start(tag) if current.is_some() => {
                 field = match tag.name().as_ref() {
-                    b"title" if title.is_empty() => Some(true),
-                    b"sub-title" | b"desc" => Some(false),
+                    b"title" if title.is_empty() => Some(Field::Title),
+                    b"sub-title" if subtitle.is_empty() => Some(Field::Subtitle),
+                    b"desc" => Some(Field::Description),
                     _ => None,
                 };
             }
@@ -102,11 +110,14 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                     Event::CData(text) => String::from_utf8_lossy(&text).into_owned(),
                     _ => unreachable!(),
                 };
-                if field == Some(true) {
-                    title.push_str(&value);
-                } else {
-                    description.push(' ');
-                    description.push_str(&value);
+                match field {
+                    Some(Field::Title) => title.push_str(&value),
+                    Some(Field::Subtitle) => subtitle.push_str(&value),
+                    Some(Field::Description) => {
+                        description.push(' ');
+                        description.push_str(&value);
+                    }
+                    None => {}
                 }
             }
             Event::End(tag) => {
@@ -115,8 +126,14 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                     if let Some((id, start, stop)) =
                         current.take().filter(|_| !title.trim().is_empty())
                     {
+                        // Sports guides often put the fixture in <sub-title>.
+                        let mut title = title.trim().to_owned();
+                        let subtitle = subtitle.trim();
+                        if !subtitle.is_empty() && !title.contains(subtitle) {
+                            title = format!("{title} – {subtitle}");
+                        }
                         listings.entry(id).or_default().push(Programme {
-                            title: title.trim().to_owned(),
+                            title: title.clone(),
                             start,
                             stop,
                             searchable: format!("{title} {description}").to_lowercase(),
@@ -207,9 +224,17 @@ async fn download(mut source: Source) -> Result<HashMap<u64, Vec<Programme>>> {
     .await?
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize)]
+pub(crate) struct GuideTile {
+    id: i64,
+    source_id: i64,
+    stream_ids: Vec<u64>,
+}
+
+#[derive(Serialize, Default)]
 pub(crate) struct Results {
     channels: Vec<LiveHit>,
+    now_playing: HashMap<i64, Programme>,
     unavailable: bool,
 }
 
@@ -221,21 +246,22 @@ struct LiveHit {
 }
 
 #[tauri::command]
-pub async fn search_programmes(query: String, group_streams: bool) -> Result<Results, String> {
+pub async fn search_programmes(
+    query: String,
+    group_streams: bool,
+    tiles: Vec<GuideTile>,
+) -> Result<Results, String> {
     // HTTP errors may contain provider credentials. Keep them out of the webview.
-    search(&query, group_streams)
+    search(&query, group_streams, &tiles)
         .await
         .map_err(|_| "TV guide unavailable".to_owned())
 }
 
-async fn search(query: &str, grouped: bool) -> Result<Results> {
+async fn search(query: &str, grouped: bool, tiles: &[GuideTile]) -> Result<Results> {
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
-    let mut results = Results {
-        channels: vec![],
-        unavailable: false,
-    };
-    if words.is_empty() {
+    let mut results = Results::default();
+    if words.is_empty() && tiles.is_empty() {
         return Ok(results);
     }
     let sources = sql::get_enabled_sources()?;
@@ -246,6 +272,9 @@ async fn search(query: &str, grouped: bool) -> Result<Results> {
         .filter(|s| s.source_type == source_type::XTREAM)
     {
         let id = source.id.context("Missing source id")?;
+        if words.is_empty() && !tiles.iter().any(|tile| tile.source_id == id) {
+            continue;
+        }
         let source_updated = source.last_updated;
         if cache.get(&id).is_none_or(|g| {
             g.source_updated != source_updated
@@ -263,21 +292,39 @@ async fn search(query: &str, grouped: bool) -> Result<Results> {
         }
         let guide = &cache[&id];
         results.unavailable |= guide.programmes.is_empty();
-        let sql = sql::get_conn()?;
-        append_matches(
-            &sql,
-            id,
-            guide,
-            &words,
-            Utc::now().timestamp(),
-            grouped,
-            &mut results.channels,
-        )?;
+        let now = Utc::now().timestamp();
+        append_now_playing(id, guide, tiles, now, &mut results.now_playing);
+        if !words.is_empty() {
+            let sql = sql::get_conn()?;
+            append_matches(&sql, id, guide, &words, now, grouped, &mut results.channels)?;
+        }
     }
     results
         .channels
         .sort_by_key(|h| !h.programme.title.to_lowercase().contains(query.trim()));
     Ok(results)
+}
+
+fn append_now_playing(
+    source_id: i64,
+    guide: &Guide,
+    tiles: &[GuideTile],
+    now: i64,
+    output: &mut HashMap<i64, Programme>,
+) {
+    for tile in tiles.iter().filter(|t| t.source_id == source_id) {
+        // Prefer the selected quality's guide, then a sibling with coverage.
+        let current = tile.stream_ids.iter().find_map(|stream| {
+            guide
+                .programmes
+                .get(stream)?
+                .iter()
+                .find(|p| p.start <= now && now < p.stop)
+        });
+        if let Some(programme) = current {
+            output.insert(tile.id, programme.clone());
+        }
+    }
 }
 
 fn append_matches(
@@ -334,6 +381,64 @@ fn append_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_tiles_use_source_and_variants_and_change_at_the_boundary() -> Result<()> {
+        let data = br#"<tv>
+          <programme channel="a" start="20260501200000 +0000" stop="20260501210000 +0000">
+            <title>Bundesliga</title><sub-title>Munich vs Dortmund</sub-title>
+          </programme>
+          <programme channel="a" start="20260501210000 +0000" stop="20260501220000 +0000">
+            <title>Highlights</title>
+          </programme>
+          <programme channel="b" start="20260501200000 +0000" stop="20260501210000 +0000">
+            <title>Studio</title>
+          </programme>
+        </tv>"#;
+        let now = timestamp("20260501200000 +0000").unwrap();
+        let mut listings = parse_xml(data, now)?;
+        let guide = Guide {
+            loaded: Instant::now(),
+            source_updated: None,
+            programmes: HashMap::from([
+                (1, listings.remove("a").unwrap()),
+                (2, listings.remove("b").unwrap()),
+            ]),
+        };
+        let tiles = [
+            GuideTile {
+                id: 11,
+                source_id: 7,
+                stream_ids: vec![99, 1],
+            },
+            GuideTile {
+                id: 12,
+                source_id: 7,
+                stream_ids: vec![2, 1],
+            },
+            GuideTile {
+                id: 13,
+                source_id: 8,
+                stream_ids: vec![1],
+            },
+            GuideTile {
+                id: 14,
+                source_id: 7,
+                stream_ids: vec![77],
+            },
+        ];
+        let lookup = |time| {
+            let mut output = HashMap::new();
+            append_now_playing(7, &guide, &tiles, time, &mut output);
+            output
+        };
+        assert_eq!(lookup(now).len(), 2);
+        assert!(lookup(now)[&11].title.contains("Munich vs Dortmund"));
+        assert_eq!(lookup(now)[&12].title, "Studio");
+        assert_eq!(lookup(now + 3600)[&11].title, "Highlights");
+        assert!(lookup(now + 7200).is_empty());
+        Ok(())
+    }
 
     #[test]
     fn xmltv_handles_offsets_entities_and_missing_variant_ids() -> Result<()> {

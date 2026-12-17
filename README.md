@@ -2,7 +2,9 @@
 
 ## Finding live TV in this fork
 
-In **All**, leave **Livestreams** on and search for a team, event or show. With an enabled Xtream source, the app searches current XMLTV titles, subtitles and descriptions after two characters. Live matches appear first and show the local end time. The first search downloads the provider's channel mapping and guide. Search terms stay on your machine. The guide is cached in memory for an hour. M3U and custom sources still support channel-name search.
+Live channel tiles show **NOW**, the current programme, local start and end times, and a progress bar when your Xtream provider supplies listings. The app checks the guide in the background while you browse All, Favorites, History or a category. If a listing is missing, hover over the tile or focus it with the keyboard for a moment to check the individual channel guide. Times follow the provider's schedule and can differ from the broadcast.
+
+In **All**, leave **Livestreams** on and search for a team, event or show. With an enabled Xtream source, the app searches current XMLTV titles, subtitles and descriptions after two characters. Live matches appear first. The first guide lookup downloads the provider's channel mapping and schedule. Search terms stay on your machine. The guide is cached in memory for an hour. M3U and custom sources still support channel-name search.
 
 **Auto quality** is on by default. It groups live channels from the same source by name after removing known quality and codec suffixes. For example, DAZN 1 and DAZN 2 each get their own tile. Hover for the original names or switch Auto quality off to manage individual streams. History and Hidden always show individual streams. Favorites only considers starred streams.
 
