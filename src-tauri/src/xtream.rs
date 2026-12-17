@@ -112,7 +112,7 @@ struct XtreamEPGItem {
     end: String,
 }
 
-fn build_xtream_url(source: &mut Source) -> Result<Url> {
+pub(crate) fn build_xtream_url(source: &mut Source) -> Result<Url> {
     let mut url = Url::parse(&source.url.clone().context("Missing URL")?)?;
     source.url_origin = Some(
         Url::from_str(&source.url.clone().unwrap())?

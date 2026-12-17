@@ -11,8 +11,6 @@ import { AllowIn, ShortcutInput } from "ng-keyboard-shortcuts";
 import {
   Subscription,
   debounceTime,
-  distinctUntilChanged,
-  filter,
   fromEvent,
   map,
   skip,
@@ -78,6 +76,16 @@ import { BulkActionType } from '../models/bulkActionType';
 })
 export class HomeComponent implements AfterViewInit, OnDestroy {
   channels: Channel[] = [];
+  private catalogue: Channel[] = [];
+  private live: Channel[] = [];
+  private catalogueDone = false;
+  readonly PAGE_SIZE = 36;
+  private visibleLimit = this.PAGE_SIZE;
+  private generation = 0;
+  private guideTimer?: ReturnType<typeof setTimeout>;
+  guideLoading = false;
+  guideUnavailable = false;
+  groupStreams = localStorage.getItem("groupStreams") !== "false";
   readonly viewModeEnum = ViewMode;
   bulkActionType = BulkActionType;
   readonly mediaTypeEnum = MediaType;
@@ -93,7 +101,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   chkMovie = true;
   chkSerie = true;
   reachedMax = false;
-  readonly PAGE_SIZE = 36;
   channelsVisible = true;
   prevSearchValue: String = "";
   loading = false;
@@ -159,6 +166,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
             media_types: [MediaType.livestream, MediaType.movie, MediaType.serie],
             page: 1,
             use_keywords: false,
+            group_streams: this.groupStreams,
             sort: SortType.provider,
           };
           if (settings.default_sort != undefined && settings.default_sort != SortType.provider) {
@@ -258,31 +266,92 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   async loadMore() {
-    this.load(true);
+    if (!this.channelsVisible || this.loading || this.reachedMax) return;
+    this.visibleLimit += this.PAGE_SIZE;
+    if (this.catalogueDone || this.visibleLimit <= this.live.length) {
+      this.mergeResults();
+      return;
+    }
+    await this.load(true);
+  }
+
+  toggleGrouping() {
+    localStorage.setItem("groupStreams", String(this.groupStreams));
+    this.filters!.group_streams = this.groupStreams;
+    this.load();
+  }
+
+  private mergeResults() {
+    const ids = new Set(this.live.flatMap(c => [c.id, ...(c.alternatives ?? []).map(a => a.id)]));
+    const remaining = this.catalogue.filter(c => !ids.has(c.id));
+    const results = [...this.live, ...remaining];
+    this.channels = results.slice(0, this.visibleLimit);
+    this.reachedMax = this.catalogueDone && results.length <= this.visibleLimit;
+  }
+
+  private async searchGuide(query: string, generation: number) {
+    this.guideLoading = !this.live.length;
+    try {
+      const result = await invoke<{ channels: Channel[]; unavailable: boolean }>(
+        "search_programmes", { query, groupStreams: this.groupStreams },
+      );
+      if (generation !== this.generation) return;
+      // Preserve the tile and its stop button while the same programme is on air.
+      const previous = new Map(this.live.map(c => [c.id, c]));
+      this.live = result.channels.map(c => {
+        const old = previous.get(c.id);
+        return old && old.programme?.stop === c.programme?.stop && old.name === c.name ? old : c;
+      });
+      this.guideUnavailable = result.unavailable;
+      this.mergeResults();
+      // Recheck the local guide when a programme ends or another one starts.
+      this.guideTimer = setTimeout(() => this.searchGuide(query, generation), 60000);
+    } catch {
+      if (generation === this.generation) this.guideUnavailable = true;
+    } finally {
+      if (generation === this.generation) this.guideLoading = false;
+    }
   }
 
   async load(more = false) {
+    const filters = this.filters;
+    if (!filters || (more && (this.loading || this.reachedMax))) return;
     this.loading = true;
-    if (more) {
-      this.filters!.page++;
-    } else {
-      this.filters!.page = 1;
-    }
-    try {
-      let channels: Channel[] = await invoke("search", { filters: this.filters });
-      if (!more) {
-        this.channels = channels;
-        this.channelsVisible = true;
-        // prevent flicker of hiding opacity
-        this.viewType = this.filters!.view_type;
-      } else {
-        this.channels = this.channels.concat(channels);
+    if (!more) {
+      this.generation++;
+      clearTimeout(this.guideTimer);
+      this.guideLoading = this.guideUnavailable = false;
+      this.live = [];
+      this.catalogue = [];
+      this.catalogueDone = false;
+      this.visibleLimit = this.PAGE_SIZE;
+      const query = filters.query?.trim();
+      if (
+        query && query.length >= 2 && this.anyXtream() && this.chkLiveStream &&
+        filters.view_type === ViewMode.All && !filters.series_id
+      ) {
+        this.searchGuide(query, this.generation);
       }
-      this.reachedMax = channels.length < this.PAGE_SIZE;
-    } catch (e) {
-      this.error.handleError(e);
     }
-    this.loading = false;
+    const generation = this.generation;
+    const page = more ? filters.page + 1 : 1;
+    try {
+      const channels = await invoke<Channel[]>("search", { filters: { ...filters, page } });
+      if (generation !== this.generation) return;
+      filters.page = page;
+      this.catalogueDone = channels.length < this.PAGE_SIZE;
+      this.catalogue = more ? this.catalogue.concat(channels) : channels;
+      this.mergeResults();
+      this.channelsVisible = true;
+      this.viewType = filters.view_type;
+    } catch (e) {
+      if (generation === this.generation) {
+        this.channelsVisible = true;
+        this.error.handleError(e);
+      }
+    } finally {
+      if (generation === this.generation) this.loading = false;
+    }
   }
 
   checkScrollTop() {
@@ -310,12 +379,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     this.addEvents().then((_) => _);
     this.subscriptions.push(
-      fromEvent(this.search.nativeElement, "keyup")
+      fromEvent(this.search.nativeElement, "input")
         .pipe(
-          filter((event: any) => event.key !== "Escape"),
           map((event: any) => {
             this.focus = 0;
             this.focusArea = FocusArea.Tiles;
+            this.generation++;
+            clearTimeout(this.guideTimer);
             if (this.channelsVisible && event.target.value != this.prevSearchValue)
               this.channelsVisible = false;
             this.prevSearchValue = event.target.value;
@@ -324,7 +394,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           debounceTime(300),
         )
         .subscribe(async (term: string) => {
-          this.filters!.query = term;
+          if (!this.filters || term !== this.search.nativeElement.value) return;
+          this.filters.query = term;
           await this.load();
         }),
     );
@@ -545,7 +616,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         tmpFocus += 1;
         break;
     }
-    let goOverSize = this.shortFiltersMode() ? 1 : 2;
+    let goOverSize = this.lastFilter();
     if (lowSize && tmpFocus % 3 == 0 && this.focusArea == FocusArea.Tiles) tmpFocus / 3;
     tmpFocus += this.focus;
     if (tmpFocus < 0) {
@@ -556,7 +627,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       this.changeFocusArea(true);
     } else if (
       this.focusArea == FocusArea.Tiles &&
-      tmpFocus >= this.filters!.page * 36 &&
+      tmpFocus >= this.channels.length &&
       !this.reachedMax
     )
       await this.loadMore();
@@ -568,6 +639,16 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         document.getElementById(`${FocusAreaPrefix[this.focusArea]}${this.focus}`)?.focus();
       }, 0);
     }
+  }
+
+  canGroup() {
+    return this.filters && this.filters.view_type !== ViewMode.Hidden &&
+      this.filters.view_type !== ViewMode.History &&
+      (this.filters.view_type !== ViewMode.Categories || !!this.filters.group_id);
+  }
+
+  lastFilter() {
+    return (this.shortFiltersMode() ? 1 : 2) + (this.canGroup() ? 1 : 0);
   }
 
   shortFiltersMode() {
@@ -590,9 +671,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.focus = down
       ? 0
       : this.focusArea == FocusArea.Filters
-        ? this.shortFiltersMode()
-          ? 1
-          : 2
+        ? this.lastFilter()
         : 4;
     let id = FocusAreaPrefix[this.focusArea] + this.focus;
     document.getElementById(id)?.focus();
@@ -618,9 +697,10 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   selectFirstChannel() {
+    if (!this.channelsVisible) return;
     this.focusArea = FocusArea.Tiles;
     this.focus = 0;
-    (document.getElementById("first")?.firstChild as HTMLElement)?.focus();
+    document.getElementById("tile-0")?.focus();
   }
 
   closeContextMenu() {
@@ -630,6 +710,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.generation++;
+    clearTimeout(this.guideTimer);
     this.subscriptions.forEach((x) => x.unsubscribe());
   }
 
@@ -638,7 +720,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     await this.load();
   }
 
+  get hasProgrammeMatches() {
+    return this.live.length > 0;
+  }
+
   async bulkAction(action: BulkActionType) {
+    // Bulk operations in SQLite only match names, never programme text.
+    if (this.hasProgrammeMatches || this.guideLoading) return;
     if (this.filters?.series_id && !this.filters?.season) {
       return;
     }

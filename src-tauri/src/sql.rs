@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use crate::log::log;
 use crate::sort_type;
+use crate::variants::{self, Hit};
 use crate::types::{
     ChannelPreserve, CustomChannel, CustomChannelExtraData, EPGNotify, ExportedGroup, Group,
     IdName, Season,
@@ -451,21 +452,21 @@ pub fn update_settings(map: HashMap<String, Option<String>>) -> Result<()> {
     Ok(())
 }
 
-pub fn search(filters: Filters) -> Result<Vec<Channel>> {
+pub fn search(filters: Filters) -> Result<Vec<Hit>> {
     if filters.view_type == view_type::CATEGORIES
         && filters.group_id.is_none()
         && filters.series_id.is_none()
     {
-        return search_group(filters);
+        return Ok(search_group(filters)?.into_iter().map(Hit::from).collect());
     }
     if filters.view_type == view_type::HIDDEN {
-        return search_hidden(filters);
+        return Ok(search_hidden(filters)?.into_iter().map(Hit::from).collect());
     }
     if filters.series_id.is_some() && filters.season.is_none() {
-        return search_series(filters);
+        return Ok(search_series(filters)?.into_iter().map(Hit::from).collect());
     }
     let sql = get_conn()?;
-    let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
+    let offset = filters.page.saturating_sub(1) as usize * PAGE_SIZE as usize;
     let media_types = match filters.series_id.is_some() {
         true => vec![1],
         false => filters.media_types.clone().unwrap(),
@@ -516,9 +517,14 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     } else if filters.season.is_some() {
         sql_query += &format!("\nORDER BY episode_num {0}, name {0}", order)
     } else if filters.sort != sort_type::PROVIDER {
-        sql_query += &format!("\nORDER BY name {}", order);
+        sql_query += &format!("\nORDER BY name {}, id", order);
+    } else {
+        sql_query += "\nORDER BY id";
     }
-    sql_query += "\nLIMIT ?, ?";
+    let grouped = filters.group_streams
+        && filters.series_id.is_none()
+        && filters.view_type != view_type::HISTORY
+        && media_types.contains(&media_type::LIVESTREAM);
     let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(
         baked_params + media_types.len() + filters.source_ids.len() + keywords.len(),
     );
@@ -533,19 +539,26 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     if let Some(ref season) = filters.season {
         params.push(season);
     }
+    if grouped {
+        let mut stmt = sql.prepare(&sql_query)?;
+        let mut rows = stmt.query(params_from_iter(params))?;
+        return Ok(variants::page(&mut rows, offset, PAGE_SIZE as usize)?);
+    }
+    sql_query += "\nLIMIT ?, ?";
     params.push(&offset);
     params.push(&PAGE_SIZE);
-    let channels: Vec<Channel> = sql
+    let channels: Vec<Hit> = sql
         .prepare(&sql_query)?
         .query_map(params_from_iter(params), row_to_channel)?
         .filter_map(Result::ok)
+        .map(Hit::from)
         .collect();
     Ok(channels)
 }
 
 fn search_series(filters: Filters) -> Result<Vec<Channel>> {
     let sql = get_conn()?;
-    let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
+    let offset = filters.page.saturating_sub(1) as usize * PAGE_SIZE as usize;
     let query = filters.query.unwrap_or("".to_string());
     let keywords: Vec<String> = match filters.use_keywords {
         true => query
@@ -817,7 +830,7 @@ fn apply_bulk_channels(
 
 fn search_hidden(filters: Filters) -> Result<Vec<Channel>> {
     let sql = get_conn()?;
-    let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
+    let offset = filters.page.saturating_sub(1) as usize * PAGE_SIZE as usize;
 
     let media_types = match filters.series_id.is_some() {
         true => vec![1],
@@ -929,7 +942,7 @@ fn to_sql_like(query: Option<String>) -> String {
 
 pub fn search_group(filters: Filters) -> Result<Vec<Channel>> {
     let sql = get_conn()?;
-    let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
+    let offset = filters.page.saturating_sub(1) as usize * PAGE_SIZE as usize;
     let query = filters.query.unwrap_or("".to_string());
     let media_types = filters.media_types.context("no media types")?;
     let keywords: Vec<String> = match filters.use_keywords {
@@ -996,7 +1009,7 @@ fn row_to_group(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
     Ok(channel)
 }
 
-fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
+pub(crate) fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
     let channel = Channel {
         id: row.get("id")?,
         name: row.get("name")?,

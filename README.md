@@ -1,5 +1,15 @@
 # Fred TV (Formerly Open TV)
 
+## Finding live TV in this fork
+
+In **All**, leave **Livestreams** on and search for a team, event or show. With an enabled Xtream source, the app searches current XMLTV titles, subtitles and descriptions after two characters. Live matches appear first and show the local end time. The first search downloads the provider's channel mapping and guide. Search terms stay on your machine. The guide is cached in memory for an hour. M3U and custom sources still support channel-name search.
+
+**Auto quality** is on by default. It groups live channels from the same source by name after removing known quality and codec suffixes. For example, DAZN 1 and DAZN 2 each get their own tile. Hover for the original names or switch Auto quality off to manage individual streams. History and Hidden always show individual streams. Favorites only considers starred streams.
+
+Playback tries the highest advertised resolution first, then the next variant if the player reports an error. The preference order is UHD/4K, QHD, FHD, HD++, HD+, HD, unknown resolution (including HEVC alone), then SD. Favorites and archive support break ties. These are label-based estimates. The app does not open extra streams to measure bitrate, buffering or latency. Recordings use a single stream.
+
+## About Fred TV
+
 Completely rewritten to accommodate new features and to be even speedier, Fred TV has been carefully crafted to deliver the best IPTV experience.
 
 <a href="https://apps.microsoft.com/detail/9PBWX3RKR1QX?launch=true&mode=mini">

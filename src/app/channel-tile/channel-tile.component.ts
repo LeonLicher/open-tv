@@ -54,6 +54,23 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   menuTopLeftPosition = { x: 0, y: 0 };
   showImage: boolean = true;
   starting: boolean = false;
+  activeStream?: Channel;
+  private cancelled = false;
+  private destroyed = false;
+
+  get streamLabel(): string {
+    const channel = this.activeStream ?? this.channel;
+    const base = this.channel?.base_name;
+    if (!base || !channel?.name) return "";
+    const quality = channel.name.slice(base.length).replace(/^[-_|/\s]+/, "");
+    const count = (this.channel?.alternatives?.length ?? 0) + 1;
+    return [quality, count + " streams"].filter(Boolean).join(" / ");
+  }
+
+  get tooltip(): string {
+    const names = [this.channel?.name, ...(this.channel?.alternatives ?? []).map(c => c.name)];
+    return [this.channel?.programme?.title, ...names].filter(Boolean).join(" / ");
+  }
   alreadyExistsInFav = false;
   alreadyHidden = false;
   downloading = false;
@@ -81,7 +98,8 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   async click(record = false) {
     if (this.starting === true) {
       try {
-        await invoke("cancel_play", { sourceId: this.channel?.source_id, channelId: this.channel?.id });
+        this.cancelled = true;
+        await invoke("cancel_play", { sourceId: this.activeStream?.source_id, channelId: this.activeStream?.id });
       } catch (e) {
         this.error.handleError(e);
       }
@@ -124,18 +142,36 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       });
       if (!file) return;
     }
+    if (!this.channel) return;
     this.starting = true;
+    this.cancelled = false;
     this.memory.SetFocus.next(this.id);
+    // Keep recordings on one stream and never retry after a normal player exit.
+    const { alternatives, base_name, programme, ...primary } = this.channel;
+    const streams = record ? [primary] : [primary, ...(alternatives ?? [])];
     try {
-      await invoke("play", { channel: this.channel, record: record, recordPath: file });
+      for (const [index, channel] of streams.entries()) {
+        this.activeStream = channel;
+        try {
+          await invoke("play", { channel, record, recordPath: file });
+        } catch (e) {
+          if (this.cancelled || this.destroyed) return;
+          if (index + 1 === streams.length) {
+            this.error.handleError(e);
+            return;
+          }
+          this.toastr.info("Trying " + streams[index + 1].name);
+          continue;
+        }
+        await invoke("add_last_watched", { id: channel.id });
+        break;
+      }
     } catch (e) {
       this.error.handleError(e);
+    } finally {
+      this.activeStream = undefined;
+      this.starting = false;
     }
-    invoke("add_last_watched", { id: this.channel?.id }).catch((e) => {
-      console.error(e);
-      this.error.handleError(e);
-    });
-    this.starting = false;
   }
 
   onRightClick(event: MouseEvent) {
@@ -447,6 +483,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   ngOnDestroy() {
+    this.destroyed = true;
     this.subscriptions.forEach((x) => x.unsubscribe());
   }
 }

@@ -21,6 +21,7 @@ use {
 
 pub mod bulk_action_type;
 pub mod epg;
+mod guide;
 pub mod log;
 pub mod m3u;
 pub mod media_type;
@@ -33,6 +34,7 @@ pub mod source_type;
 pub mod sql;
 pub mod types;
 pub mod utils;
+mod variants;
 pub mod view_type;
 pub mod xtream;
 
@@ -95,6 +97,7 @@ pub fn run() {
             channel_exists,
             update_source,
             get_epg,
+            guide::search_programmes,
             download,
             add_epg,
             remove_epg,
@@ -235,7 +238,7 @@ fn update_settings(settings: Settings) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn search(filters: Filters) -> Result<Vec<Channel>, String> {
+fn search(filters: Filters) -> Result<Vec<variants::Hit>, String> {
     sql::search(filters).map_err(map_err_frontend)
 }
 

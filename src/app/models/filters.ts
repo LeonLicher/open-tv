@@ -3,6 +3,7 @@ import { SortType } from "./sortType";
 import { ViewMode } from "./viewMode";
 
 export class Filters {
+  public group_streams?: boolean;
   public query?: string;
   public source_ids!: number[];
   public media_types!: MediaType[];

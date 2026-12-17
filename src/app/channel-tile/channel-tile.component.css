@@ -100,3 +100,22 @@
   height: 1.25rem;
   color: #ffc107;
 }
+.quality-label {
+  color: #b6d6ff;
+}
+
+.live-label {
+  background: #b02740;
+  color: white;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 4px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.channel:hover .channel-source,
+.channel:hover .quality-label {
+  color: white;
+}

@@ -9,8 +9,9 @@
     <div class="row mb-3">
       <div class="mx-auto col-md-8 col-12">
         <div class="search-box">
-          <input autocomplete="off" type="text" id="search" #search style="width: 100%" class="form-control"
-            placeholder="Type to search..." />
+          <input autocomplete="off" type="text" id="search" #search aria-label="Search" (keyup.enter)="selectFirstChannel()" style="width: 100%" class="form-control"
+            [placeholder]="anyXtream() && filters?.view_type === viewModeEnum.All && chkLiveStream && !filters?.series_id
+              ? 'Search shows, teams or channels...' : 'Type to search...'" />
           <svg (click)="toggleKeywords()" *ngIf="!filters?.use_keywords" class="keyword-search-icon"
             xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
             <title>Search By Keywords</title>
@@ -29,7 +30,7 @@
               d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
           </svg>
           <svg class="bulk-action-icon" [matMenuTriggerFor]="bulkMenu"
-            [class.disabled]="filters?.series_id && !filters?.season" xmlns="http://www.w3.org/2000/svg"
+            [class.disabled]="hasProgrammeMatches || guideLoading || (filters?.series_id && !filters?.season)" xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 24 24">
             <title>Bulk Actions</title>
             <path
@@ -88,6 +89,19 @@
           id="filter-2" type="checkbox" />
         <label class="form-check-label" for="filter-2"> Series </label>
       </div>
+      <div *ngIf="canGroup()" class="form-check form-check-inline form-switch me-0"
+        title="Group live stream variants and play the highest advertised quality first">
+        <input [(ngModel)]="groupStreams" (ngModelChange)="toggleGrouping()" class="form-check-input"
+          [id]="'filter-' + lastFilter()" type="checkbox" />
+        <label class="form-check-label" [for]="'filter-' + lastFilter()">Auto quality</label>
+      </div>
+    </div>
+
+    <div class="text-center small mb-3" role="status" *ngIf="guideLoading || guideUnavailable">
+      {{ guideLoading ? 'Searching live TV guide...' : 'Some TV listings are unavailable. Channel search still works.' }}
+    </div>
+    <div class="text-center my-4" *ngIf="filters?.query && !loading && !guideLoading && !channels.length">
+      No matches found. Try a shorter search or check your filters.
     </div>
 
     <div class="mb-3 d-flex align-items-center" *ngIf="
