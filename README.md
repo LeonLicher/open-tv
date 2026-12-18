@@ -1,12 +1,20 @@
 # Fred TV (Formerly Open TV)
 
-## Football dashboard
+## Sports dashboard
 
-This fork opens on **Football**. Matchday lists games in progress first, followed by kickoffs for today and the next two days. Filter by Bundesliga, 2. Bundesliga, UEFA Champions League, DFB-Pokal or Premier League. Times are local and scores stay hidden. **All** and the search bar open the regular catalogue. Change the startup screen in **Settings → Default view**.
+This fork opens on **Sports**. Matchday lists live football matches and current darts broadcasts first, followed by events for today and the next two days. Filter by Bundesliga, 2. Bundesliga, UEFA Champions League, DFB-Pokal, Premier League or Darts. Times are local and scores stay hidden. **All** and the search bar open the regular catalogue. Change the startup screen in **Settings → Default view**.
 
-The desktop app fetches public fixtures from ESPN and team crests from ESPN's image service. It checks live fixtures every minute and caches the other schedules for 15 minutes. This unofficial feed can change or be unavailable. No provider details or search queries go to ESPN.
+**Darts** uses your enabled Xtream TV guides. Cards show the broadcast title, time and channel. Listings with the same title and start time share one Watch button and fallback streams. **On air** means the programme is scheduled to be on TV now. Session and player details depend on the provider. If listings are missing, use **Find darts channels** on the Darts tab.
 
-**Watch** appears when a current Xtream guide title or subtitle identifies both teams in a single match. The player prefers channels marked DE, then the best advertised quality, and retries other matched streams on failure. Incomplete listings or different spellings can prevent a match. **Find channel** searches for the home team. A listing does not guarantee playback.
+The desktop app fetches public football fixtures from ESPN and team crests from ESPN's image service. It checks live fixtures every minute and caches the other schedules for 15 minutes. This unofficial feed can change or be unavailable. No provider details or search queries go to ESPN.
+
+For football, **Watch** appears when a current Xtream guide title or subtitle identifies both teams in a single match. The player prefers channels marked DE, then the best advertised quality, and retries other matched streams on failure. Incomplete listings or different spellings can prevent a match. **Find channel** searches for the home team. A listing does not guarantee playback.
+
+## Quick preview on Windows
+
+With the development dependencies installed, exit Fred TV from the tray and double-click [Preview.cmd](Preview.cmd). It starts the real Tauri app in development mode with your existing library. Keep the terminal open while editing. Interface changes reload automatically, and Rust changes recompile the app. The first launch can take longer. Exit the preview from the tray before starting the packaged app again.
+
+This shortcut uses the local Rust installation under `tmp` and the player tools in `dist/Fred TV Smart` when available. It also works with those dependencies on your PATH. It skips tests and packaging and leaves the standalone executable unchanged.
 
 ## Finding live TV in this fork
 

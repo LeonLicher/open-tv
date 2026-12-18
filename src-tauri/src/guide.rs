@@ -90,7 +90,7 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                 }
                 current = start
                     .zip(stop)
-                    .filter(|&(a, b)| !id.is_empty() && a < b && b > now && a <= now + 7200)
+                    .filter(|&(a, b)| !id.is_empty() && a < b && b > now && a <= now + 72 * 3600)
                     .map(|(a, b)| (id, a, b));
                 title.clear();
                 subtitle.clear();
@@ -100,7 +100,13 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                 field = match tag.name().as_ref() {
                     b"title" if title.is_empty() => Some(Field::Title),
                     b"sub-title" if subtitle.is_empty() => Some(Field::Subtitle),
-                    b"desc" => Some(Field::Description),
+                    b"desc"
+                        if current
+                            .as_ref()
+                            .is_some_and(|(_, start, _)| *start <= now + 7200) =>
+                    {
+                        Some(Field::Description)
+                    }
                     _ => None,
                 };
             }
@@ -131,6 +137,11 @@ fn parse_xml(data: &[u8], now: i64) -> Result<HashMap<String, Vec<Programme>>> {
                         let subtitle = subtitle.trim();
                         if !subtitle.is_empty() && !title.contains(subtitle) {
                             title = format!("{title} – {subtitle}");
+                        }
+                        // Keep the longer schedule only for darts, without loading days of descriptions.
+                        if start > now + 7200 && !is_darts(&title) {
+                            buf.clear();
+                            continue;
                         }
                         listings.entry(id).or_default().push(Programme {
                             title: title.clone(),
@@ -239,7 +250,7 @@ pub(crate) struct Results {
 }
 
 #[derive(Serialize)]
-struct LiveHit {
+pub(crate) struct LiveHit {
     #[serde(flatten)]
     hit: Hit,
     programme: Programme,
@@ -287,6 +298,91 @@ pub(crate) async fn current_titles(source: Source, mut visit: impl FnMut(u64, &s
         }
     }
     Ok(())
+}
+
+fn is_darts(title: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static SPORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?i)\b(?:darts(?:wm|weltmeisterschaft)?|dart(?:s)?[- ](?:wm|weltmeisterschaft)|pdc|steeldarts|softdarts)\b"
+    ).unwrap()
+    });
+    static REPLAY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?i)\b(?:highlights?|replay|repeat|rerun|wiederholung|wdh|zusammenfassung|rückblick|preview|vorschau|documentary|doku|magazin)\b"
+    ).unwrap()
+    });
+    SPORT.is_match(title) && !REPLAY.is_match(title)
+}
+
+type Sessions = std::collections::BTreeMap<(i64, String), (Programme, Vec<crate::types::Channel>)>;
+
+fn append_darts(
+    sql: &rusqlite::Connection,
+    id: i64,
+    guide: &Guide,
+    now: i64,
+    sessions: &mut Sessions,
+) -> Result<()> {
+    let mut listings = HashMap::new();
+    for (&stream, programmes) in &guide.programmes {
+        for p in programmes {
+            if p.stop > now && is_darts(&p.title) {
+                listings.entry(stream).or_insert_with(Vec::new).push(p);
+            }
+        }
+    }
+    if listings.is_empty() {
+        return Ok(());
+    }
+    let ids = listings.keys().copied().collect::<Vec<_>>();
+    for channel in variants::sports_channels(sql, id, &ids)? {
+        let Some(items) = channel.stream_id.and_then(|stream| listings.get(&stream)) else {
+            continue;
+        };
+        for &p in items {
+            let key = (p.start, p.title.to_lowercase());
+            let (_, channels) = sessions.entry(key).or_insert_with(|| (p.clone(), vec![]));
+            if channels.last().is_none_or(|last| last.id != channel.id) {
+                channels.push(channel.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn darts_schedule() -> Result<Vec<LiveHit>, String> {
+    darts()
+        .await
+        .map_err(|_| "Darts guide unavailable".to_owned())
+}
+
+async fn darts() -> Result<Vec<LiveHit>> {
+    let mut sessions = Sessions::new();
+    let mut available = false;
+    for source in sql::get_enabled_sources()?
+        .into_iter()
+        .filter(|s| s.source_type == source_type::XTREAM)
+    {
+        let id = source.id.context("Missing source id")?;
+        let mut cache = CACHE.lock().await;
+        let guide = cached_guide(&mut cache, source).await?;
+        if !guide.programmes.is_empty() {
+            available = true;
+            let db = sql::get_conn()?;
+            append_darts(&db, id, guide, Utc::now().timestamp(), &mut sessions)?;
+        }
+    }
+    ensure!(available, "No TV guide");
+    Ok(sessions
+        .into_values()
+        .map(|(programme, channels)| LiveHit {
+            programme,
+            hit: variants::rank_sports(channels),
+        })
+        .collect())
 }
 
 async fn search(query: &str, grouped: bool, tiles: &[GuideTile]) -> Result<Results> {
@@ -398,6 +494,43 @@ fn append_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darts_sessions_group_variants_and_retain_upcoming_broadcasts() -> Result<()> {
+        let now = timestamp("20261218200000 +0000").unwrap();
+        let data = br#"<tv>
+          <programme channel="a" start="20261218190000 +0000" stop="20261218210000 +0000"><title>Darts-WM</title></programme>
+          <programme channel="a" start="20261219130000 +0000" stop="20261219170000 +0000"><title>Sport</title><sub-title>PDC World Championship</sub-title></programme>
+          <programme channel="a" start="20261218210000 +0000" stop="20261218220000 +0000"><title>Darts Highlights</title></programme>
+          <programme channel="a" start="20261219110000 +0000" stop="20261219120000 +0000"><title>Football</title></programme>
+        </tv>"#;
+        let items = parse_xml(data, now)?.remove("a").unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(is_darts("Premier League Darts"));
+        assert!(!is_darts("Darts - Wiederholung"));
+        let guide = Guide {
+            loaded: Instant::now(),
+            source_updated: None,
+            programmes: HashMap::from([(1, items.clone()), (2, items)]),
+        };
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE channels(id INTEGER PRIMARY KEY, name TEXT, source_id INTEGER,
+            media_type INTEGER DEFAULT 0, favorite INTEGER DEFAULT 0, group_id, image, url DEFAULT 'test',
+            episode_num, stream_id INTEGER, tv_archive, season_id, hidden INTEGER DEFAULT 0);
+            INSERT INTO channels(name, source_id, stream_id, hidden) VALUES
+            ('DE: Sport HD',1,1,0), ('DE: Sport FHD',1,2,0), ('Hidden',1,2,1)")?;
+        let mut sessions = Sessions::new();
+        append_darts(&db, 1, &guide, now, &mut sessions)?;
+        assert_eq!(sessions.len(), 2);
+        let (p, channels) = sessions.pop_first().unwrap().1;
+        assert_eq!(p.title, "Darts-WM");
+        assert_eq!(channels.len(), 2);
+        assert_eq!(variants::rank_sports(channels).channel.stream_id, Some(2));
+        let mut after = Sessions::new();
+        append_darts(&db, 1, &guide, p.stop, &mut after)?;
+        assert_eq!(after.len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn current_tiles_use_source_and_variants_and_change_at_the_boundary() -> Result<()> {

@@ -1,4 +1,4 @@
-<section class="board mx-auto" aria-label="Football fixtures">
+<section class="board mx-auto" aria-label="Sports schedule">
   <header class="d-flex align-items-center justify-content-between mb-3">
     <h2 class="h4 mb-0 fw-bold">Matchday</h2>
     <div class="d-flex align-items-center gap-2 small muted">
@@ -12,21 +12,32 @@
       </button>
     </div>
   </header>
-  <div class="d-flex flex-wrap gap-2 mb-3 competitions" role="group" aria-label="Competition">
-    <button (click)="select()" [attr.aria-pressed]="!selected">All matches</button>
+  <div class="d-flex flex-wrap gap-2 mb-3 competitions" role="group" aria-label="Sport or competition">
+    <button (click)="select()" [attr.aria-pressed]="!selected">All sports</button>
     <button *ngFor="let key of competitions" (click)="select(key)"
       [attr.aria-pressed]="selected === key">{{ leagues[key] }}</button>
   </div>
 
-  <div class="small mb-3 muted" role="status" *ngIf="unavailable.length">
-    {{ offline ? 'Fixtures unavailable. Try refreshing in a moment.'
+  <div class="small mb-3 muted" role="status" *ngIf="selected !== 'darts' && unavailable.length">
+    {{ offline ? 'Football fixtures unavailable. Try refreshing in a moment.'
       : 'Some dates are unavailable for ' + unavailable.join(', ') + '.' }}
   </div>
-  <div *ngIf="loading && !updated" class="p-4 text-center muted" role="status">
+  <div *ngIf="selected !== 'darts' && loading && !updated && !ready" class="p-4 text-center muted" role="status">
     Loading fixtures...
   </div>
 
-  @if (updated && !offline) {
+  @if (!selected || selected === 'darts') {
+    @if (!dartsReady) {
+      <div class="small muted mb-3" role="status">Checking your TV guide for darts…</div>
+    } @else if (dartsUnavailable || (selected === 'darts' && !live.length && !days.length)) {
+      <div class="small muted mb-3 d-flex align-items-center gap-2 flex-wrap" role="status">
+        {{ dartsUnavailable ? 'Darts listings need an available Xtream TV guide.' : 'No darts broadcasts in your guide for the next three days.' }}
+        <button class="btn btn-sm btn-outline-light" (click)="find.emit('Darts')">Find darts channels</button>
+      </div>
+    }
+  }
+
+  @if (ready && (selected !== 'darts' || live.length || days.length)) {
     <div class="d-flex gap-2 align-items-center mb-2">
       <span class="dot" [class.on]="live.length"></span>
       <h3 class="h6 fw-bold mb-0">Live now</h3>
@@ -34,22 +45,22 @@
     </div>
     @if (!live.length) {
       <div class="empty px-3 py-2 mb-3 small muted">
-        No live matches {{ selected ? 'in the selected competition' : 'in your competitions' }}.
+        {{ selected === 'darts' ? 'No darts on air right now.' : 'No live events listed right now.' }}
       </div>
     }
     @for (game of live; track game.id) {
       <article class="card-row live mb-2">
         <div class="meta d-flex justify-content-between align-items-center">
           <span>{{ leagues[game.league] }}</span>
-          <strong>LIVE</strong>
+          <strong>{{ game.league === 'darts' ? 'ON AIR' : 'LIVE' }}</strong>
         </div>
         <ng-container *ngTemplateOutlet="pair; context: { $implicit: game }"></ng-container>
         <div class="d-flex align-items-center justify-content-center gap-3 pb-2 px-2">
           @if (players.has(game.id)) {
             <small class="text-truncate">{{ players.get(game.id)?.activeStream?.name }}</small>
             <button class="btn btn-sm btn-outline-light" (click)="watch(game)">Stop</button>
-          } @else if (streams[game.id]) {
-            <small class="muted text-truncate">{{ streams[game.id].name }}</small>
+          } @else if (streamFor(game)) {
+            <small class="muted text-truncate">{{ streamFor(game).name }}</small>
             <button class="watch btn btn-sm px-3 fw-bold" (click)="watch(game)">&#9654; Watch</button>
           } @else {
             <small class="muted">{{ matching ? 'Checking TV guide...' : 'No stream matched' }}</small>
@@ -70,20 +81,30 @@
         }
       </div>
     } @empty {
-      <div class="empty px-3 py-2 small muted">No upcoming matches listed in the three-day schedule.</div>
+      <div class="empty px-3 py-2 small muted">No upcoming events listed in the three-day schedule.</div>
     }
-    <div class="muted text-center small mt-3">Fixtures from ESPN &middot; Kickoff times are local</div>
+    <div class="muted text-center small mt-3">Football from ESPN &middot; Darts from your TV guide &middot; Local times</div>
   }
 </section>
 
 <ng-template #pair let-game>
-  <div class="pair">
-    <div class="text-end">{{ game.home.name }}</div>
-    <ng-container *ngTemplateOutlet="crest; context: { $implicit: game.home }"></ng-container>
-    <time>{{ game.live ? 'vs' : (game.kickoff * 1000 | date:'HH:mm') }}</time>
-    <ng-container *ngTemplateOutlet="crest; context: { $implicit: game.away }"></ng-container>
-    <div>{{ game.away.name }}</div>
-  </div>
+  @if (game.league === 'darts') {
+    <div class="darts text-center px-3 pt-1 pb-2">
+      <div class="fw-semibold">{{ game.channel.programme.title }}</div>
+      <small class="muted">
+        {{ game.kickoff * 1000 | date:'HH:mm' }} – {{ game.channel.programme.stop * 1000 | date:'HH:mm' }}
+        @if (!game.live) { &middot; {{ game.channel.name }} }
+      </small>
+    </div>
+  } @else {
+    <div class="pair">
+      <div class="text-end">{{ game.home.name }}</div>
+      <ng-container *ngTemplateOutlet="crest; context: { $implicit: game.home }"></ng-container>
+      <time>{{ game.live ? 'vs' : (game.kickoff * 1000 | date:'HH:mm') }}</time>
+      <ng-container *ngTemplateOutlet="crest; context: { $implicit: game.away }"></ng-container>
+      <div>{{ game.away.name }}</div>
+    </div>
+  }
 </ng-template>
 <ng-template #crest let-team>
   <div class="crest">

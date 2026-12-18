@@ -61,6 +61,38 @@ impl From<Channel> for Hit {
     }
 }
 
+// Sports cards only offer channels the user can actually select.
+pub(crate) fn sports_channels(
+    sql: &rusqlite::Connection,
+    id: i64,
+    ids: &[u64],
+) -> anyhow::Result<Vec<Channel>> {
+    let mut stmt = sql.prepare(
+        "SELECT * FROM channels WHERE source_id = ? AND media_type = ? AND hidden = 0
+             AND url IS NOT NULL AND stream_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+    )?;
+    let ids = serde_json::to_string(&ids)?;
+    let rows = stmt.query_map(
+        rusqlite::params![id, media_type::LIVESTREAM, ids],
+        crate::sql::row_to_channel,
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn rank_sports(mut channels: Vec<Channel>) -> Hit {
+    channels.sort_by_cached_key(|c| {
+        std::cmp::Reverse((
+            c.name.to_ascii_uppercase().starts_with("DE:"),
+            split_name(&c.name).1,
+            c.favorite,
+            c.tv_archive.unwrap_or(false),
+        ))
+    });
+    let mut hit = Hit::from(channels.remove(0));
+    hit.alternatives = channels;
+    hit
+}
+
 // Keep provider/sort order by the first occurrence, even if the best stream
 // appears on a much later raw page. Only hold full records for this page.
 pub fn page(

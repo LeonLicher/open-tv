@@ -99,6 +99,7 @@ pub fn run() {
             update_source,
             get_epg,
             guide::search_programmes,
+            guide::darts_schedule,
             football::football_schedule,
             football::football_streams,
             download,

@@ -1,4 +1,4 @@
-use crate::{guide, media_type, source_type, sql, types::Channel, variants};
+use crate::{guide, source_type, sql, types::Channel, variants};
 use anyhow::{Context, Result};
 use chrono::{Duration as Span, NaiveDateTime, Utc};
 use futures::{StreamExt, stream};
@@ -333,17 +333,8 @@ fn append_channels(
     games: &[Fixture],
     candidates: &mut HashMap<String, Vec<Channel>>,
 ) -> Result<()> {
-    let mut stmt = sql.prepare(
-        "SELECT * FROM channels WHERE source_id = ? AND media_type = ? AND hidden = 0
-             AND url IS NOT NULL AND stream_id IN (SELECT value FROM json_each(?)) ORDER BY id",
-    )?;
-    let ids = serde_json::to_string(&streams.keys().collect::<Vec<_>>())?;
-    let rows = stmt.query_map(
-        rusqlite::params![id, media_type::LIVESTREAM, ids],
-        sql::row_to_channel,
-    )?;
-    for row in rows {
-        let channel = row?;
+    for channel in variants::sports_channels(sql, id, &streams.keys().copied().collect::<Vec<_>>())?
+    {
         if let Some(&index) = channel.stream_id.and_then(|key| streams.get(&key)) {
             candidates
                 .entry(games[index].id.clone())
@@ -357,19 +348,7 @@ fn append_channels(
 fn rank(candidates: HashMap<String, Vec<Channel>>) -> HashMap<String, variants::Hit> {
     candidates
         .into_iter()
-        .map(|(id, mut channels)| {
-            channels.sort_by_cached_key(|c| {
-                std::cmp::Reverse((
-                    c.name.to_ascii_uppercase().starts_with("DE:"),
-                    variants::split_name(&c.name).1,
-                    c.favorite,
-                    c.tv_archive.unwrap_or(false),
-                ))
-            });
-            let mut hit = variants::Hit::from(channels.remove(0));
-            hit.alternatives = channels;
-            (id, hit)
-        })
+        .map(|(id, channels)| (id, variants::rank_sports(channels)))
         .collect()
 }
 

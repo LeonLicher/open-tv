@@ -64,6 +64,7 @@ describe("Football dashboard", () => {
     const calls: string[] = [];
     mockIPC(async (cmd, args: any) => {
       if (cmd === "football_schedule") return { fixtures: [match, later], unavailable: [] };
+      if (cmd === "darts_schedule") return [];
       if (cmd === "football_streams") return { "11": {
         id: 2, name: "DE: DAZN 1 QHD", alternatives: [{ id: 1, name: "DE: DAZN 1 HD" }],
       }};
@@ -77,7 +78,7 @@ describe("Football dashboard", () => {
     fixture.detectChanges();
     tick();
     fixture.detectChanges();
-    expect(el.querySelectorAll(".competitions button").length).toBe(6);
+    expect(el.querySelectorAll(".competitions button").length).toBe(7);
     expect(el.querySelector(".live")?.textContent).toContain("Werder Bremen");
     expect(el.querySelector(".day")?.textContent).toContain("Darmstadt");
     expect(el.scrollWidth).toBeLessThanOrEqual(350);
@@ -94,6 +95,7 @@ describe("Football dashboard", () => {
   it("keeps games without a stream, offers search and updates at kickoff", fakeAsync(() => {
     let count = 0;
     mockIPC(async cmd => {
+      if (cmd === "darts_schedule") return [];
       if (cmd === "football_streams") return {};
       return { fixtures: [{ ...later, live: count++ > 0 }], unavailable: ["eng.1"] };
     });
@@ -113,14 +115,46 @@ describe("Football dashboard", () => {
     expect(count).toBe(2);
   }));
 
+  it("shows darts even when football is offline and switches sessions on time", fakeAsync(() => {
+    const now = Math.floor(Date.now() / 1000);
+    const played: number[] = [];
+    mockIPC(async (cmd, args: any) => {
+      if (cmd === "football_schedule") throw Error("offline");
+      if (cmd === "darts_schedule") return [
+        { id: 8, name: "DE: Sport FHD", programme: { title: "Darts-WM", start: now - 60, stop: now + 60 } },
+        { id: 9, name: "DE: Sport HD", programme: { title: "PDC evening", start: now + 60, stop: now + 180 } },
+      ];
+      if (cmd === "play") played.push(args.channel.id);
+      return undefined;
+    });
+    const fixture = TestBed.createComponent(FootballComponent);
+    const el: HTMLElement = fixture.nativeElement;
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(el.querySelector(".live")?.textContent).toContain("Darts-WM");
+    el.querySelector<HTMLButtonElement>(".competitions button:last-child")!.click();
+    fixture.detectChanges();
+    expect(el.textContent).not.toContain("Football fixtures unavailable");
+    expect(el.querySelector(".day")?.textContent).toContain("PDC evening");
+    el.querySelector<HTMLButtonElement>(".watch")!.click();
+    tick();
+    expect(played).toEqual([8]);
+    tick(60000);
+    fixture.detectChanges();
+    expect(el.querySelector(".live")?.textContent).toContain("PDC evening");
+    expect(el.textContent).not.toContain("Darts-WM");
+    fixture.destroy();
+  }));
+
   it("distinguishes an offline feed from no matches", fakeAsync(() => {
     mockIPC(async () => { throw Error("offline"); });
     const fixture = TestBed.createComponent(FootballComponent);
     fixture.detectChanges();
     tick();
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain("Fixtures unavailable");
-    expect(fixture.nativeElement.textContent).not.toContain("No live matches");
+    expect(fixture.nativeElement.textContent).toContain("Football fixtures unavailable");
+    expect(fixture.nativeElement.textContent).not.toContain("No live events");
     fixture.destroy();
   }));
 });
