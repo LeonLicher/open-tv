@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+}
+
+android {
+    if (providers.gradleProperty('personalTv').isPresent()) {
+        sourceSets.release.assets.srcDir('private-assets')
+    }
+    namespace 'tv.fred.smart'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'tv.fred.smart'
+        minSdk 26
+        targetSdk 35
+        versionCode 7
+        versionName '1.6'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.annotation:annotation-experimental:1.4.1'
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.6.1'
+    implementation 'androidx.media3:media3-ui:1.6.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'net.sf.kxml:kxml2:2.3.0'
+}
