@@ -1,5 +1,7 @@
 # Fred TV (Formerly Open TV)
 
+For the standalone Android TV version, see the [TV installation, remote controls and build guide](android-tv/README.md).
+
 ## Sports dashboard
 
 This fork opens on **Sports**. Matchday lists live football matches and current darts broadcasts first, followed by events for today and the next two days. Filter by Bundesliga, 2. Bundesliga, UEFA Champions League, DFB-Pokal, Premier League or Darts. Times are local and scores stay hidden. **All** and the search bar open the regular catalogue. Change the startup screen in **Settings → Default view**.
