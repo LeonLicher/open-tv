@@ -204,6 +204,9 @@ fn aliases(team: &Team) -> Vec<String> {
     let name = normalized(&team.name);
     let mut names = vec![name.clone(), normalized(&team.short)];
     for (english, local) in [
+        ("hannover", "hannover"),
+        ("heidenheim", "heidenheim"),
+        ("darmstadt", "darmstadt"),
         ("bayern munich", "bayern munchen"),
         ("dortmund", "bvb"),
         ("cologne", "koln"),
@@ -220,6 +223,32 @@ fn aliases(team: &Team) -> Vec<String> {
         if name.contains(english) {
             names.push(normalized(local));
         }
+    }
+    // "SC Freiburg" -> "freiburg", so venue descriptions ("in Freiburg") match.
+    let mut words = name.split_whitespace().peekable();
+    while words
+        .next_if(|w| {
+            matches!(
+                *w,
+                "1" | "sc"
+                    | "sv"
+                    | "vfb"
+                    | "vfl"
+                    | "tsg"
+                    | "fsv"
+                    | "rb"
+                    | "bv"
+                    | "tsv"
+                    | "spvgg"
+                    | "ssv"
+                    | "fc"
+            )
+        })
+        .is_some()
+    {}
+    let rest = words.collect::<Vec<_>>().join(" ");
+    if rest.len() >= 4 && rest != name.trim() {
+        names.push(normalized(&rest));
     }
     if let Some((_, city)) = name.trim().split_once("fc ") {
         if city.len() >= 4 {
@@ -260,7 +289,9 @@ fn excluded(text: &str) -> bool {
         "zusammenfassung",
         "preview",
         "vorschau",
-        "konferenz",
+        "alle spiele alle tore",
+        "highlight",
+        "multiview",
         "multifeed",
         "simulcast",
         "classic",
@@ -274,14 +305,18 @@ fn excluded(text: &str) -> bool {
     .any(|word| text.contains(&format!(" {word} ")))
 }
 
+/// How far ahead the guide is searched, so upcoming games can be tuned early.
+pub(crate) const LOOKAHEAD: i64 = 24 * 3600;
+
 #[tauri::command]
 pub async fn football_streams() -> Result<HashMap<String, variants::Hit>, String> {
+    let now = Utc::now().timestamp();
     let games: Vec<_> = CACHE
         .lock()
         .await
         .values()
         .flat_map(|day| day.fixtures.iter())
-        .filter(|f| f.live)
+        .filter(|f| f.live || (now - 600..=now + LOOKAHEAD).contains(&f.kickoff))
         .cloned()
         .collect();
     if games.is_empty() {
@@ -292,6 +327,84 @@ pub async fn football_streams() -> Result<HashMap<String, variants::Hit>, String
         .map_err(|_| "Guide unavailable".to_owned())
 }
 
+fn broadcast_id(
+    games: &[Fixture],
+    pairs: &[Pair],
+    title: &str,
+    description: &str,
+    start: i64,
+    stop: i64,
+) -> Option<String> {
+    let title = normalized(title);
+    if excluded(&title) {
+        return None;
+    }
+    let league = if title.contains(" 2 bl ")
+        || title.contains(" 2 bundesliga ")
+        || title.contains(" zweite bundesliga ")
+    {
+        Some("ger.2")
+    } else if title.contains(" bundesliga ") || title.contains(" bl ") {
+        Some("ger.1")
+    } else if title.contains(" champions league ") || title.contains(" ucl ") {
+        Some("uefa.champions")
+    } else if title.contains(" dfb pokal ") {
+        Some("ger.dfb_pokal")
+    } else if title.contains(" premier league ") {
+        Some("eng.1")
+    } else {
+        None
+    };
+    let eligible = || {
+        games.iter().enumerate().filter(|(_, g)| {
+            league.is_none_or(|l| l == g.league)
+                // Later slots on the same day are replays, not the live broadcast.
+                && start <= g.kickoff + 1800
+                && stop >= g.kickoff - 5400
+        })
+    };
+    if title.contains(" konferenz ")
+        || title.contains(" conference ")
+        || title.contains(" konferenzschaltung ")
+    {
+        let league = league?;
+        let game = eligible().min_by_key(|(_, g)| (g.kickoff - start).abs())?.1;
+        return Some(format!("conference:{league}:{}", game.kickoff));
+    }
+    let details = normalized(description);
+    let mut matches = eligible().filter(|(i, _)| {
+        let pair = &pairs[*i];
+        pair.matches(&title)
+            || (league.is_some() && pair.matches(&details))
+            || (matches!(league, Some("ger.1" | "ger.2"))
+                && details.contains(" aus ")
+                && pair
+                    .home
+                    .iter()
+                    .any(|name| details.contains(&format!(" in{name}"))))
+    });
+    match matches.by_ref().take(2).collect::<Vec<_>>().as_slice() {
+        [(_, game)] => return Some(game.id.clone()),
+        [] => {}
+        _ => return None,
+    }
+    // Generic slots such as "Bundesliga 26/27" name no teams. Accept one only when it
+    // spans a whole match and exactly one fixture of that league kicks off inside it.
+    let league = league?;
+    if stop - start < 105 * 60
+        || title.contains(" alle tore ")
+        || details.contains(" stadion")
+        || details.contains(" arena")
+    {
+        return None;
+    }
+    let mut covering = games
+        .iter()
+        .filter(|g| g.league == league && start <= g.kickoff && stop >= g.kickoff + 105 * 60);
+    let game = covering.next()?;
+    covering.next().is_none().then(|| game.id.clone())
+}
+
 async fn find_streams(games: &[Fixture]) -> Result<HashMap<String, variants::Hit>> {
     let pairs: Vec<_> = games.iter().map(Pair::new).collect();
     let mut candidates: HashMap<String, Vec<Channel>> = HashMap::new();
@@ -300,28 +413,39 @@ async fn find_streams(games: &[Fixture]) -> Result<HashMap<String, variants::Hit
         .filter(|s| s.source_type == source_type::XTREAM)
     {
         let id = source.id.context("Missing source id")?;
-        let mut streams = HashMap::new();
-        guide::current_titles(source, |stream, title| {
-            let text = normalized(title);
-            if excluded(&text) {
-                return;
-            }
-            let mut matching = pairs
-                .iter()
-                .enumerate()
-                .filter(|(_, pair)| pair.matches(&text));
-            if let Some((index, _)) = matching.next() {
-                if matching.next().is_none() {
-                    streams.insert(stream, index);
+        let now = Utc::now().timestamp();
+        // A channel may carry one event now and others later today.
+        let mut current: HashMap<u64, String> = HashMap::new();
+        let mut later: HashMap<u64, HashMap<String, i64>> = HashMap::new();
+        guide::football_listings(source, |stream, title, description, start, stop| {
+            if let Some(key) = broadcast_id(games, &pairs, title, description, start, stop) {
+                if start <= now {
+                    current.insert(stream, key);
+                } else {
+                    let first = later.entry(stream).or_default().entry(key).or_insert(start);
+                    *first = (*first).min(start);
                 }
             }
         })
         .await?;
-        if streams.is_empty() {
-            continue;
+        let mut streams: HashMap<u64, Vec<String>> = HashMap::new();
+        for (stream, key) in &current {
+            streams.entry(*stream).or_default().push(key.clone());
         }
-        let sql = sql::get_conn()?;
-        append_channels(&sql, id, &streams, games, &mut candidates)?;
+        for (stream, keys) in later {
+            for (key, start) in keys {
+                if current.get(&stream) != Some(&key) {
+                    streams
+                        .entry(stream)
+                        .or_default()
+                        .push(format!("upcoming:{start}:{key}"));
+                }
+            }
+        }
+        if !streams.is_empty() {
+            let sql = sql::get_conn()?;
+            append_channels(&sql, id, &streams, &mut candidates)?;
+        }
     }
     Ok(rank(candidates))
 }
@@ -329,17 +453,61 @@ async fn find_streams(games: &[Fixture]) -> Result<HashMap<String, variants::Hit
 fn append_channels(
     sql: &rusqlite::Connection,
     id: i64,
-    streams: &HashMap<u64, usize>,
-    games: &[Fixture],
+    streams: &HashMap<u64, Vec<String>>,
     candidates: &mut HashMap<String, Vec<Channel>>,
 ) -> Result<()> {
-    for channel in variants::sports_channels(sql, id, &streams.keys().copied().collect::<Vec<_>>())?
-    {
-        if let Some(&index) = channel.stream_id.and_then(|key| streams.get(&key)) {
+    let matched = variants::sports_channels(sql, id, &streams.keys().copied().collect::<Vec<_>>())?;
+    // Numbered Sky feeds sometimes carry only the league name on one quality.
+    // Share a match only when the exact numbered feed has one unambiguous event.
+    static FEED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^DE: (?:VIP )?SKY SPORT BUNDESLIGA [0-9]+\b").unwrap()
+    });
+    let mut feeds: HashMap<String, HashSet<String>> = HashMap::new();
+    for channel in matched {
+        for key in channel
+            .stream_id
+            .and_then(|key| streams.get(&key))
+            .into_iter()
+            .flatten()
+        {
+            if let Some(feed) = FEED.find(&channel.name) {
+                // Live and upcoming events share a feed independently.
+                feeds
+                    .entry(format!(
+                        "{}|{}",
+                        feed.as_str().to_uppercase(),
+                        key.starts_with("upcoming:")
+                    ))
+                    .or_default()
+                    .insert(key.clone());
+            }
             candidates
-                .entry(games[index].id.clone())
+                .entry(key.clone())
                 .or_default()
-                .push(channel);
+                .push(channel.clone());
+        }
+    }
+    if !feeds.is_empty() {
+        let mut stmt = sql.prepare("SELECT * FROM channels WHERE source_id=? AND media_type=? AND hidden=0 AND url IS NOT NULL AND name LIKE 'DE:%SKY SPORT BUNDESLIGA %'")?;
+        for row in stmt.query_map(
+            rusqlite::params![id, crate::media_type::LIVESTREAM],
+            sql::row_to_channel,
+        )? {
+            let channel = row?;
+            if channel.stream_id.is_some_and(|s| streams.contains_key(&s)) {
+                continue;
+            }
+            if let Some(feed) = FEED.find(&channel.name) {
+                for upcoming in [false, true] {
+                    let name = format!("{}|{upcoming}", feed.as_str().to_uppercase());
+                    if let Some(keys) = feeds.get(&name).filter(|k| k.len() == 1) {
+                        candidates
+                            .get_mut(keys.iter().next().unwrap())
+                            .unwrap()
+                            .push(channel.clone());
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -395,22 +563,9 @@ mod tests {
             INSERT INTO channels(name, source_id, stream_id, hidden) VALUES
             ('DE: DAZN 1 HD',1,1,0), ('DE: DAZN 1 QHD',1,2,0), ('Hidden',1,2,1),
             ('Other provider',2,2,0), ('Other game',1,3,0), ('EN: Sport UHD',1,4,0)")?;
-        let club = |name: &str| Team {
-            name: name.into(),
-            short: name.into(),
-            logo: None,
-        };
-        let game = Fixture {
-            id: "7".into(),
-            league: "ger.1",
-            kickoff: 0,
-            live: true,
-            home: club("Bayern"),
-            away: club("Bremen"),
-        };
         let mut candidates = HashMap::new();
-        let streams = HashMap::from([(1, 0), (2, 0), (4, 0)]);
-        append_channels(&db, 1, &streams, &[game], &mut candidates)?;
+        let streams = [1, 2, 4].map(|id| (id, vec!["7".to_owned()])).into();
+        append_channels(&db, 1, &streams, &mut candidates)?;
         let results = rank(candidates);
         assert_eq!(results["7"].channel.stream_id, Some(2));
         let retries: Vec<_> = results["7"]
@@ -420,6 +575,86 @@ mod tests {
             .collect();
         assert_eq!(retries, vec![Some(1), Some(4)]);
         Ok(())
+    }
+
+    #[test]
+    fn venue_and_conference_are_distinct() {
+        let club = |name: &str| Team {
+            name: name.into(),
+            short: name.into(),
+            logo: None,
+        };
+        let games = [Fixture {
+            id: "7".into(),
+            league: "ger.2",
+            kickoff: 10000,
+            live: false,
+            home: club("Hannover 96"),
+            away: club("Kaiserslautern"),
+        }];
+        let pairs = games.each_ref().map(Pair::new);
+        let id = |title, details| broadcast_id(&games, &pairs, title, details, 8000, 10000);
+        assert_eq!(
+            id("2. BL", "Aus der Arena in Hannover, Deutschland.").as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            id("2. BL: Sonntags-Konferenz", "").as_deref(),
+            Some("conference:ger.2:10000")
+        );
+        assert_eq!(id("2. BL: Highlights", "Aus der Arena in Hannover"), None);
+        assert_eq!(id("Bundesliga", "Aus der Arena in Hannover"), None);
+    }
+
+    #[test]
+    fn generic_slots_need_one_covered_kickoff_and_replays_are_ignored() {
+        let club = |name: &str| Team {
+            name: name.into(),
+            short: name.into(),
+            logo: None,
+        };
+        let game = |id: &str, kickoff, home: &str| Fixture {
+            id: id.into(),
+            league: "ger.1",
+            kickoff,
+            live: false,
+            home: club(home),
+            away: club("VfB Stuttgart"),
+        };
+        let games = [
+            game("1", 10000, "SC Freiburg"),
+            game("2", 17200, "Union Berlin"),
+        ];
+        let pairs = games.each_ref().map(Pair::new);
+        let id =
+            |title, details, start, stop| broadcast_id(&games, &pairs, title, details, start, stop);
+        // DAZN: pre-match show through full time, no team names.
+        assert_eq!(
+            id("Bundesliga 26/27", "", 7300, 16300).as_deref(),
+            Some("1")
+        );
+        assert_eq!(id("Bundesliga 26/27", "", 7300, 8800), None);
+        assert_eq!(id("Frauen Bundesliga 26/27", "", 7300, 16300), None);
+        // A slot two hours after kickoff naming the first venue is a replay, not game 2.
+        assert_eq!(
+            id(
+                "BL",
+                "Aus dem Europa-Park Stadion in Freiburg.",
+                17200,
+                24400
+            ),
+            None
+        );
+        assert_eq!(
+            id(
+                "BL",
+                "Aus dem Europa-Park Stadion in Freiburg.",
+                7300,
+                16300
+            )
+            .as_deref(),
+            Some("1")
+        );
     }
 
     #[tokio::test]

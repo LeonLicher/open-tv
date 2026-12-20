@@ -27,7 +27,7 @@ tauri = { version = "2.9.3", features = [] }
 anyhow = { version = "1.0.100" }
 regex = { version = "1.12.2", features = ["std"] }
 directories = "6.0.0"
-reqwest = { version = "0.12.24", features = ["json"] }
+reqwest = { version = "0.12.24", features = ["json", "gzip"] }
 tokio = { version = "1.48.0", features = ["full"] }
 url = "2.5.7"
 r2d2_sqlite = "0.25.0"

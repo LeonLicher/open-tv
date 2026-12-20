@@ -9,7 +9,7 @@ static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?ix)
         (?:\s+|\s*[-_|/]\s*|\s*[\[(]\s*)
-        (2160p?|4k|uhd|1440p?|qhd|1080[pi]?|fhd|full\s*hd|hd\+\+|hd\+|720p?|hd|
+        (2160p?|4k|uhd|1440p?|qhd|1080[pi]?|fhd\+{0,2}|fh\+\+|spielzeit|full\s*hd|hd\+\+|hd\+|720p?|hd|
          576[pi]?|480p?|sd|hevc|avc|[hx]\.?26[45]|(?:24|25|30|50|60)\s*fps)
         \s*[\])]?$",
     )
@@ -27,6 +27,8 @@ pub(crate) fn split_name(name: &str) -> (&str, u8) {
         let score = match caps[1].to_ascii_uppercase().as_str() {
             "2160P" | "2160" | "4K" | "UHD" => 80,
             "1440P" | "1440" | "QHD" => 70,
+            "FHD++" | "FH++" => 66,
+            "FHD+" => 63,
             "1080" | "1080P" | "1080I" | "FHD" => 60,
             tag if tag.starts_with("FULL") => 60,
             "HD++" => 50,
@@ -164,6 +166,7 @@ mod tests {
             split_name("DE: DAZN 1 [FHD] (HEVC) 50fps"),
             ("DE: DAZN 1", 60)
         );
+        assert_eq!(split_name("DE: Sky 2 FHD+ (SPIELZEIT)"), ("DE: Sky 2", 63));
         assert_eq!(split_name("Sport+ HD"), ("Sport+", 30));
         for name in [
             "Sport+1",

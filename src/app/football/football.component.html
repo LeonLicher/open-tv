@@ -2,7 +2,8 @@
   <header class="d-flex align-items-center justify-content-between mb-3">
     <h2 class="h4 mb-0 fw-bold">Matchday</h2>
     <div class="d-flex align-items-center gap-2 small muted">
-      <span *ngIf="updated && !loading">Updated {{ updated | date:'HH:mm' }}</span>
+      <label class="de-filter d-flex align-items-center gap-1 text-nowrap"><input type="checkbox" [checked]="deOnly" (change)="toggleDE()"> DE only</label>
+      <span class="d-none d-sm-inline" *ngIf="updated && !loading">Updated {{ updated | date:'HH:mm' }}</span>
       <button type="button" class="refresh" (click)="refresh(true)" [disabled]="loading"
         aria-label="Refresh fixtures" title="Refresh fixtures">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -49,22 +50,23 @@
       </div>
     }
     @for (game of live; track game.id) {
-      <article class="card-row live mb-2">
+      <article class="card-row live mb-2" [class.playable]="options(game).length && !players.has(game.id)"
+        (click)="options(game).length && choose(game, pickerDialog)">
         <div class="meta d-flex justify-content-between align-items-center">
           <span>{{ leagues[game.league] }}</span>
-          <strong>{{ game.league === 'darts' ? 'ON AIR' : 'LIVE' }}</strong>
+          <strong>{{ game.league === 'darts' ? 'ON AIR' : game.live ? 'LIVE' : 'VORBERICHTE' }}</strong>
         </div>
         <ng-container *ngTemplateOutlet="pair; context: { $implicit: game }"></ng-container>
         <div class="d-flex align-items-center justify-content-center gap-3 pb-2 px-2">
           @if (players.has(game.id)) {
             <small class="text-truncate">{{ players.get(game.id)?.activeStream?.name }}</small>
-            <button class="btn btn-sm btn-outline-light" (click)="watch(game)">Stop</button>
-          } @else if (streamFor(game)) {
-            <small class="muted text-truncate">{{ streamFor(game).name }}</small>
-            <button class="watch btn btn-sm px-3 fw-bold" (click)="watch(game)">&#9654; Watch</button>
+            <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); players.get(game.id)?.stop()">Stop</button>
+          } @else if (options(game).length) {
+            <small class="muted text-truncate">{{ options(game).length }} {{ options(game).length === 1 ? "stream" : "streams" }}</small>
+            <button class="watch btn btn-sm px-3 fw-bold" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Choose quality</button>
           } @else {
-            <small class="muted">{{ matching ? 'Checking TV guide...' : 'No stream matched' }}</small>
-            <button class="btn btn-sm btn-outline-light" (click)="watch(game)">Find channel</button>
+            <small class="muted">{{ matching ? 'Checking TV guide...' : deOnly ? 'No DE stream matched' : 'No stream matched' }}</small>
+            <button class="btn btn-sm btn-outline-light" (click)="choose(game, pickerDialog)">Find channel</button>
           }
         </div>
       </article>
@@ -74,9 +76,24 @@
       <div class="day mb-3">
         <div class="date px-3 py-2">{{ group.date | date:'EEEE, d MMMM' }}</div>
         @for (game of group.games; track game.id) {
-          <article class="card-row">
+          <article class="card-row playable" (click)="choose(game, pickerDialog)">
             <div class="meta text-center">{{ leagues[game.league] }}</div>
             <ng-container *ngTemplateOutlet="pair; context: { $implicit: game }"></ng-container>
+            <div class="d-flex align-items-center justify-content-center gap-3 pb-2 px-2">
+              @if (players.has(game.id)) {
+                <small class="text-truncate">{{ players.get(game.id)?.activeStream?.name }}</small>
+                <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); players.get(game.id)?.stop()">Stop</button>
+              } @else if (choices(game).length) {
+                <small class="muted text-truncate">
+                  @if (coverage(game); as start) { Coverage from {{ start * 1000 | date:'HH:mm' }} &middot; }
+                  {{ choices(game).length }} {{ choices(game).length === 1 ? "channel" : "channels" }}
+                </small>
+                <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Tune in</button>
+              } @else {
+                <small class="muted">{{ matching ? 'Checking TV guide...' : 'Not in TV guide yet' }}</small>
+                <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Find channel</button>
+              }
+            </div>
           </article>
         }
       </div>
@@ -85,15 +102,37 @@
     }
     <div class="muted text-center small mt-3">Football from ESPN &middot; Darts from your TV guide &middot; Local times</div>
   }
+  <dialog #pickerDialog aria-labelledby="quality-title" (close)="picker = undefined">
+    <div class="d-flex align-items-center justify-content-between mb-2">
+      <h3 id="quality-title" class="h5 mb-0">Choose quality</h3>
+      <button class="btn btn-sm btn-outline-light" aria-label="Close" (click)="pickerDialog.close()">×</button>
+    </div>
+    @if (picker; as choice) {
+      <p class="muted small">{{ choice.game.league === 'darts' ? choice.game.channel.programme.title :
+        choice.game.conference ? leagues[choice.game.league] + ' · Konferenz' :
+        choice.game.home.name + ' vs ' + choice.game.away.name }}</p>
+      @if (!options(choice.game).length && coverage(choice.game); as start) {
+        <p class="muted small">Broadcast starts {{ start * 1000 | date:'HH:mm' }} – channel shows its current programme until then.</p>
+      }
+      <button class="d-block w-100 text-start small mt-2 option auto" (click)="play(pickerDialog)">
+        <strong>Auto</strong> · Best available, retry on failure
+      </button>
+      @for (channel of choice.channels; track $index) {
+        <button class="d-block w-100 text-start small mt-2 option manual" (click)="play(pickerDialog, channel)">{{ channel.name }}</button>
+      }
+    }
+  </dialog>
 </section>
 
 <ng-template #pair let-game>
-  @if (game.league === 'darts') {
+  @if (game.conference) {
+    <div class="text-center fw-bold py-2">Konferenz · Alle Spiele @if (!game.live) { · {{ game.kickoff * 1000 | date:'HH:mm' }} }</div>
+  } @else if (game.league === 'darts') {
     <div class="darts text-center px-3 pt-1 pb-2">
       <div class="fw-semibold">{{ game.channel.programme.title }}</div>
       <small class="muted">
         {{ game.kickoff * 1000 | date:'HH:mm' }} – {{ game.channel.programme.stop * 1000 | date:'HH:mm' }}
-        @if (!game.live) { &middot; {{ game.channel.name }} }
+        @if (!game.live && options(game).length) { &middot; {{ options(game)[0].name }} }
       </small>
     </div>
   } @else {

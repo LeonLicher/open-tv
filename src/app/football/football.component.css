@@ -121,3 +121,28 @@ time {
   }
   .crest img { width: 24px; height: 24px; }
 }
+
+.de-filter, .playable { cursor: pointer; }
+.de-filter input { accent-color: #75eac8; width: 16px; height: 16px; }
+.playable:hover { border-color: #75eac8; }
+dialog {
+  width: min(460px, 94vw);
+  max-height: 80vh;
+  margin: auto;
+  padding: 20px;
+  color: #fff;
+  background: #222830;
+  border: 1px solid #495665;
+  border-radius: 14px;
+}
+dialog::backdrop { background: #090e17b5; }
+.option {
+  padding: 10px 14px;
+  border: 1px solid #46515e;
+  border-radius: 8px;
+  background: #303943;
+  color: white;
+  overflow-wrap: anywhere;
+}
+.auto { color: #75eac8; background: #203d3d; }
+.option:hover, .option:focus-visible { border-color: #75eac8; }

@@ -125,6 +125,7 @@ pub fn run() {
             get_all_expiries
         ])
         .setup(|app| {
+            let _ = guide::APP.set(app.handle().clone());
             app.manage(Mutex::new(AppState {
                 ..Default::default()
             }));
