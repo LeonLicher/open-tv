@@ -26,6 +26,8 @@ struct Fixture {
     league: &'static str,
     kickoff: i64,
     live: bool,
+    #[serde(skip)]
+    venue: Option<String>,
     home: Team,
     away: Team,
 }
@@ -70,6 +72,9 @@ fn parse_event(event: &Value, league: &'static str) -> Option<Fixture> {
         league,
         kickoff,
         live,
+        venue: event["competitions"][0]["venue"]["fullName"]
+            .as_str()
+            .map(str::to_owned),
         home: team(teams, "home")?,
         away: team(teams, "away")?,
     })
@@ -264,6 +269,7 @@ fn aliases(team: &Team) -> Vec<String> {
 }
 
 struct Pair {
+    venue: Option<String>,
     home: Vec<String>,
     away: Vec<String>,
 }
@@ -271,6 +277,13 @@ struct Pair {
 impl Pair {
     fn new(game: &Fixture) -> Self {
         Self {
+            venue: game
+                .venue
+                .as_deref()
+                .map(|name| normalized(name).replace(" stadium ", " stadion "))
+                .filter(|name| {
+                    name.trim().len() >= 4 && !matches!(name.trim(), "stadion" | "arena" | "park")
+                }),
             home: aliases(&game.home),
             away: aliases(&game.away),
         }
@@ -350,7 +363,7 @@ fn broadcast_id(
         Some("uefa.champions")
     } else if title.contains(" dfb pokal ") {
         Some("ger.dfb_pokal")
-    } else if title.contains(" premier league ") {
+    } else if title.contains(" premier league ") || title.starts_with(" pl ") {
         Some("eng.1")
     } else {
         None
@@ -372,6 +385,20 @@ fn broadcast_id(
         return Some(format!("conference:{league}:{}", game.kickoff));
     }
     let details = normalized(description);
+    // Sky often lists simultaneous matches as just "PL" with the stadium in the
+    // description. City alone is ambiguous (e.g. Liverpool hosts Everton too).
+    if league == Some("eng.1") {
+        let venue_text = details.replace(" stadium ", " stadion ");
+        let mut venues = eligible().filter(|(i, _)| {
+            pairs[*i]
+                .venue
+                .as_ref()
+                .is_some_and(|venue| venue_text.contains(venue))
+        });
+        if let Some((_, game)) = venues.next() {
+            return venues.next().is_none().then(|| game.id.clone());
+        }
+    }
     let mut matches = eligible().filter(|(i, _)| {
         let pair = &pairs[*i];
         pair.matches(&title)
@@ -394,6 +421,7 @@ fn broadcast_id(
     if stop - start < 105 * 60
         || title.contains(" alle tore ")
         || details.contains(" stadion")
+        || details.contains(" stadium ")
         || details.contains(" arena")
     {
         return None;
@@ -402,7 +430,22 @@ fn broadcast_id(
         .iter()
         .filter(|g| g.league == league && start <= g.kickoff && stop >= g.kickoff + 105 * 60);
     let game = covering.next()?;
-    covering.next().is_none().then(|| game.id.clone())
+    let Some(other) = covering.next() else {
+        return Some(game.id.clone());
+    };
+    // A generic Premier League listing may belong to any game in the slot.
+    // Keep it separate from confirmed matches and their automatic retries.
+    if league == "eng.1"
+        && other.kickoff == game.kickoff
+        && covering.all(|g| g.kickoff == game.kickoff)
+        && matches!(
+            title.trim(),
+            "pl" | "premier league" | "fussball premier league" | "fussball england premier league"
+        )
+    {
+        return Some(format!("unassigned:{league}:{}", game.kickoff));
+    }
+    None
 }
 
 async fn find_streams(games: &[Fixture]) -> Result<HashMap<String, variants::Hit>> {
@@ -589,6 +632,7 @@ mod tests {
             league: "ger.2",
             kickoff: 10000,
             live: false,
+            venue: None,
             home: club("Hannover 96"),
             away: club("Kaiserslautern"),
         }];
@@ -618,6 +662,7 @@ mod tests {
             league: "ger.1",
             kickoff,
             live: false,
+            venue: None,
             home: club(home),
             away: club("VfB Stuttgart"),
         };
@@ -654,6 +699,64 @@ mod tests {
             )
             .as_deref(),
             Some("1")
+        );
+    }
+
+    #[test]
+    fn concurrent_premier_league_matches_use_stadium_instead_of_city() {
+        let fixture = |home: &str, venue: &str| {
+            parse_event(
+                &json!({
+                    "id": home, "date": "2026-12-26T15:00Z", "status":{"type":{"state":"in"}},
+                    "competitions":[{"venue":{"fullName":venue}, "competitors":[
+                        {"homeAway":"home","team":{"displayName":home}},
+                        {"homeAway":"away","team":{"displayName":"Visitors"}}
+                    ]}]
+                }),
+                "eng.1",
+            )
+            .unwrap()
+        };
+        let games = [
+            fixture("Tottenham", "Tottenham Hotspur Stadium"),
+            fixture("Everton", "Hill Dickinson Stadium"),
+            fixture("Ipswich", "Portman Road"),
+            fixture("Fulham", "Craven Cottage"),
+        ];
+        let pairs = games.each_ref().map(Pair::new);
+        let start = games[0].kickoff;
+        let id = |title, details| {
+            broadcast_id(&games, &pairs, title, details, start - 600, start + 7200)
+        };
+        assert_eq!(
+            id("PL", "Aus dem Tottenham Hotspur Stadion in London.").as_deref(),
+            Some("Tottenham")
+        );
+        assert_eq!(
+            id("PL", "Aus dem Hill Dickinson Stadium in Liverpool.").as_deref(),
+            Some("Everton")
+        );
+        assert_eq!(
+            id("PL", "Aus dem Portman Road Stadium in Ipswich.").as_deref(),
+            Some("Ipswich")
+        );
+        assert_eq!(id("PL", "Aus dem anderen Stadion in London."), None);
+        assert_eq!(id("PL: Highlights", "Craven Cottage"), None);
+        assert_eq!(
+            id("Fußball: England, Premier League", ""),
+            Some(format!("unassigned:eng.1:{start}"))
+        );
+        assert_eq!(
+            broadcast_id(
+                &games[..1],
+                &pairs[..1],
+                "Premier League",
+                "",
+                start,
+                start + 7200
+            )
+            .as_deref(),
+            Some("Tottenham")
         );
     }
 

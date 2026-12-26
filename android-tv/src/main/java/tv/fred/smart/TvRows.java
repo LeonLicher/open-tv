@@ -131,8 +131,9 @@ final class TvRows extends BaseAdapter {
                     : count+(count==1 ? " stream" : " streams")+"   ·   "+item.first().name()) :
                     later>0 ? "Coverage from "+time(item.coverage,false)+"   ·   "+later+(later==1 ? " channel" : " channels") :
                     p==null ? "Not in TV guide yet" : count>0 ? item.first().name() : "No DE stream matched";
-                detail.setText(prefix+summary);
-                action.setText(item.active() ? (count==0 ? "Find channel" : "Choose quality") :
+                boolean browse=item.choices().isEmpty() && !item.unassigned.isEmpty();
+                detail.setText(prefix+(browse ? "Premier League channels · Match unspecified" : summary));
+                action.setText(browse ? "Browse channels" : item.active() ? (count==0 ? "Find channel" : "Choose quality") :
                     item.choices().isEmpty() ? "Details" : "Tune in");
             } else {
                 Channel c = item.first();

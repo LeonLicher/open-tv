@@ -39,10 +39,13 @@ final class Fixtures {
                 if (!live && !("pre".equals(status.optString("state")) &&
                         "STATUS_SCHEDULED".equals(status.optString("name")))) continue;
                 long start = OffsetDateTime.parse(event.getString("date")).toEpochSecond();
-                JSONArray teams = event.getJSONArray("competitions").getJSONObject(0).getJSONArray("competitors");
+                JSONObject competition = event.getJSONArray("competitions").getJSONObject(0);
+                JSONObject venue = competition.optJSONObject("venue");
+                JSONArray teams = competition.getJSONArray("competitors");
                 Team home = team(teams, "home"), away = team(teams, "away");
                 if (home != null && away != null)
-                    games.add(new Game(event.getString("id"),league,start,live,home,away));
+                    games.add(new Game(event.getString("id"),league,start,live,home,away,
+                        venue == null ? "" : venue.optString("fullName")));
             } catch (JSONException | DateTimeException ignored) { /* skip incomplete fixtures */ }
         }
         return games;

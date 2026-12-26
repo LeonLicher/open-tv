@@ -8,6 +8,8 @@ final class Browse {
     static final class Item {
         final String key, title, label;
         final List<Channel> streams = new ArrayList<>();
+        // Unconfirmed league listings are manual choices only, never automatic retries.
+        final List<Channel> unassigned = new ArrayList<>();
         Game game;
         Show show;
         long start;
@@ -60,6 +62,7 @@ final class Browse {
             }
             long limit=Instant.ofEpochSecond(now).atZone(ZoneId.systemDefault()).toLocalDate()
                 .plusDays(3).atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
+            Map<Long,Map<Channel,Long>> unassigned=new HashMap<>();
             Map<Show,Broadcast> matches=new HashMap<>();
             Map<Channel,Set<Slot>> assigned=new LinkedHashMap<>();
             Map<String,Set<Slot>> feeds=new HashMap<>();
@@ -84,6 +87,11 @@ final class Browse {
                     if (!matches.containsKey(p)) matches.put(p,match(p,candidates));
                     Broadcast b=matches.get(p);
                     if (b==null) continue;
+                    if (b.unassigned()) {
+                        if (!deOnly || german(c)) unassigned.computeIfAbsent(b.game().start(),k -> new HashMap<>())
+                            .merge(c,p.start(),Math::min);
+                        continue;
+                    }
                     if (b.conference()) {
                         Item item=items.computeIfAbsent(b.key(),k -> new Item(k,"Konferenz · Alle Spiele",b.game().league()));
                         item.conference=true;
@@ -134,6 +142,16 @@ final class Browse {
                 item.upcoming.sort(Comparator.comparingLong(item.later::get));
                 item.coverage=item.upcoming.isEmpty() ? 0 : item.later.get(item.upcoming.get(0));
                 if (item.conference && item.streams.isEmpty() && item.coverage==0) continue;
+                if (!item.conference && "Premier League".equals(item.label)) {
+                    Map<Channel,Long> slot=unassigned.get(item.start);
+                    if (slot!=null) {
+                        boolean onAir=slot.values().stream().anyMatch(start -> start<=now);
+                        slot.forEach((channel,start) -> {
+                            if (!onAir || start<=now) item.unassigned.add(channel);
+                        });
+                        rank(item.unassigned,stars,true);
+                    }
+                }
                 item.deOnly=deOnly;
                 result.add(item);
             }

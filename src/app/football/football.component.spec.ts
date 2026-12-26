@@ -96,6 +96,35 @@ describe("Football dashboard", () => {
     fixture.destroy();
   }));
 
+  it("keeps ambiguous Premier League channels selectable but out of Auto", fakeAsync(() => {
+    const played: number[] = [];
+    const game = { ...match, league: "eng.1" };
+    mockIPC(async (cmd, args: any) => {
+      if (cmd === "football_schedule") return { fixtures: [game], unavailable: [] };
+      if (cmd === "darts_schedule") return [];
+      if (cmd === "football_streams") return {
+        ["unassigned:eng.1:" + game.kickoff]: {
+          id: 8, name: "DE: Sky Sport Mix HD", alternatives: [{ id: 9, name: "UK: Sport" }]
+        }
+      };
+      if (cmd === "play") played.push(args.channel.id);
+      return undefined;
+    });
+    const fixture = TestBed.createComponent(FootballComponent);
+    const el: HTMLElement = fixture.nativeElement;
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>(".browse-pl")!.click();
+    fixture.detectChanges();
+    expect(el.querySelector(".auto")).toBeNull();
+    expect(el.querySelectorAll(".unassigned").length).toBe(1);
+    el.querySelector<HTMLButtonElement>(".unassigned")!.click();
+    tick();
+    expect(played).toEqual([8]);
+    fixture.destroy();
+  }));
+
   it("offers unknown qualities manually during pre-match coverage and separates Konferenz", fakeAsync(() => {
     const kickoff = Math.floor(Date.now() / 1000) + 3600;
     const played: number[] = [];

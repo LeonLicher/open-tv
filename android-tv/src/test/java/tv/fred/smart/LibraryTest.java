@@ -114,6 +114,47 @@ public class LibraryTest {
         assertSame(freiburg,match(new Show("BL",venue,7300,16300),games).game());
     }
 
+    @Test public void premierLeagueUsesStadiumEvenInAdvance() throws Exception {
+        Game spurs=Fixtures.parse(new JSONObject("""
+            {"events":[{"id":"spurs","date":"2026-12-26T15:00Z","status":{"type":{"state":"pre","name":"STATUS_SCHEDULED"}},
+            "competitions":[{"venue":{"fullName":"Tottenham Hotspur Stadium"},"competitors":[
+            {"homeAway":"home","team":{"displayName":"Tottenham Hotspur"}},
+            {"homeAway":"away","team":{"displayName":"Bournemouth"}}]}]}]}"""),"Premier League").get(0);
+        Game everton=new Game("everton","Premier League",spurs.start(),false,
+            Team.make("Everton","Everton",""),Team.make("Sunderland","Sunderland",""),"Hill Dickinson Stadium");
+        List<Game> games=List.of(spurs,everton);
+        long now=spurs.start()-4*3600;
+        String xml="""
+            <tv><programme channel="x" start="20261226145000 +0000" stop="20261226170000 +0000">
+            <title>PL</title><desc>Aus dem Tottenham Hotspur Stadion in London.</desc></programme></tv>""";
+        Show listing=Guide.parse(new KXmlParser(),new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),
+            Set.of("x"),now).get("x").get(0);
+        assertSame(spurs,match(listing,games).game());
+        assertSame(everton,match(new Show("PL","Aus dem Hill Dickinson Stadium in Liverpool.",
+            listing.start(),listing.stop()),games).game());
+        assertNull(match(new Show("PL","Aus einem anderen Stadion in London.",listing.start(),listing.stop()),games));
+        assertNull(match(new Show("PL: Highlights",listing.text(),listing.start(),listing.stop()),games));
+    }
+
+    @Test public void unnamedPremierLeagueChannelsAreManualOnly() {
+        Game spurs=new Game("1","Premier League",100,true,game.home(),game.away(),"Tottenham Hotspur Stadium");
+        Game fulham=new Game("2","Premier League",100,true,game.home(),game.away(),"Craven Cottage");
+        Show named=new Show("PL","Aus dem Tottenham Hotspur Stadion in London.",90,7200);
+        Show generic=new Show("Fußball: England, Premier League","",90,7200);
+        Data source=data(Map.of(hd.key(),List.of(named),uhd.key(),List.of(generic),english.key(),List.of(generic)));
+        List<Game> games=List.of(spurs,fulham);
+        List<Item> rows=source.sports(games,"Premier League",true);
+        assertEquals(2,rows.size());
+        for (Item row : rows) {
+            assertEquals(List.of(uhd),row.unassigned);
+            assertEquals(row.game==spurs ? List.of(hd) : List.of(),row.choices());
+        }
+        assertEquals(2,source.sports(games,"Premier League",false).get(0).unassigned.size());
+        Item only=source.sports(List.of(fulham),"Premier League",true).get(0);
+        assertEquals(List.of(uhd),only.choices());
+        assertTrue(only.unassigned.isEmpty());
+    }
+
     @Test public void upcomingGamesCanBeTunedEarly() {
         Game later=new Game("8","Bundesliga",20000,false,game.home(),game.away());
         Show now=new Show("Bayern vs BVB","",100,200), next=new Show("Bundesliga: Bayern - BVB","",19000,26000);

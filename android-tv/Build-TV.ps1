@@ -18,7 +18,7 @@ try {
     if ($Personal) {
         if (!(Test-Path 'private-assets\sources.json')) { throw 'Missing private source file.' }
         $buildArgs += '-PpersonalTv=true'
-        $name = 'Fred-TV-Smart-1.6-Personal.apk'
+        $name = 'Fred-TV-Smart-1.7-Personal.apk'
     } else {
         $buildArgs += 'testDebugUnitTest'
     }

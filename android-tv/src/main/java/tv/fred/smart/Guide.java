@@ -64,7 +64,7 @@ final class Guide {
     }
 
     private static final java.util.regex.Pattern FOOTBALL = java.util.regex.Pattern.compile(
-        "\\b(?:bl|bundesliga|konferenz|fu(?:ß|ss)ball|football|soccer|champions league|ucl|dfb-pokal|premier league)\\b",
+        "\\b(?:pl|bl|bundesliga|konferenz|fu(?:ß|ss)ball|football|soccer|champions league|ucl|dfb-pokal|premier league)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
     static boolean football(String title) { return FOOTBALL.matcher(title).find(); }
 

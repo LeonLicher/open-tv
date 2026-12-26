@@ -276,7 +276,8 @@ public final class MainActivity extends Activity {
             return;
         }
         List<Channel> choices=item.choices();
-        if (choices.isEmpty() && item.active()) navigate("Search",item.findQuery());
+        if (choices.isEmpty() && !item.unassigned.isEmpty()) browsePremier(item);
+        else if (choices.isEmpty() && item.active()) navigate("Search",item.findQuery());
         else if (choices.isEmpty()) {
             AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(item.title)
                 .setMessage(item.label+"   ·   "+time(item.start,true)+(item.show == null ?
@@ -286,7 +287,8 @@ public final class MainActivity extends Activity {
             if (item.game != null) dialog.setNeutralButton("Find channel",(d,w) -> navigate("Search",item.findQuery()));
             dialog.show();
         } else {
-            String[] names=new String[choices.size()+1];
+            String[] names=new String[choices.size()+1+(item.unassigned.isEmpty()?0:1)];
+            if (!item.unassigned.isEmpty()) names[names.length-1]="Browse other Premier League channels";
             names[0]="Auto   ·   Best available, retry on failure";
             for (int i=0; i<choices.size(); i++) {
                 Channel c=choices.get(i);
@@ -296,9 +298,21 @@ public final class MainActivity extends Activity {
             // Until coverage starts the channel shows its current programme.
             String title=early ? "Tune in · broadcast starts "+time(item.coverage,false)+" · "+item.title :
                 "Choose quality · "+item.title;
-            options.pick(title,names,i ->
-                play(i==0 ? choices : Collections.singletonList(choices.get(i-1))));
+            options.pick(title,names,i -> {
+                if (i>choices.size()) browsePremier(item);
+                else play(i==0 ? choices : Collections.singletonList(choices.get(i-1)));
+            });
         }
+    }
+
+    private void browsePremier(Item item) {
+        String[] names=new String[item.unassigned.size()];
+        for (int i=0; i<names.length; i++) {
+            Channel c=item.unassigned.get(i);
+            names[i]=c.name()+"   ·   "+sourceName(c);
+        }
+        options.pick("Premier League · Match unspecified in TV guide",names,
+            i -> play(Collections.singletonList(item.unassigned.get(i))));
     }
 
     private void channelOptions(Item item) {

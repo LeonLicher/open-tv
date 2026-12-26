@@ -49,7 +49,7 @@ export class FootballComponent implements OnInit, OnDestroy {
   selected?: League;
   live: SportsEvent[] = [];
   deOnly = localStorage.getItem("matchdayDE") !== "false";
-  picker?: { game: SportsEvent; channels: Channel[] };
+  picker?: { game: SportsEvent; channels: Channel[]; unassigned: Channel[] };
   dartsReady = false;
   dartsUnavailable = false;
   private dartsLoading = false;
@@ -265,19 +265,26 @@ export class FootballComponent implements OnInit, OnDestroy {
     return this.deOnly ? channels.filter(c => this.isDE(c)) : channels;
   }
 
+  // These listings identify the league and time slot only. Never pass them to Auto.
+  unassigned(game: SportsEvent): Channel[] {
+    if (game.league !== "eng.1" || game.conference) return [];
+    return this.choices({ ...game, id: "unassigned:" + game.league + ":" + game.kickoff });
+  }
+
   choose(game: SportsEvent, dialog: HTMLDialogElement) {
     if (this.players.has(game.id)) return;
     const channels = this.choices(game);
-    if (!channels.length) {
+    const unassigned = this.unassigned(game);
+    if (!channels.length && !unassigned.length) {
       this.find.emit(game.league === "darts" ? "Darts" : game.conference ? "Konferenz" : game.home.short);
       return;
     }
-    this.picker = { game, channels };
+    this.picker = { game, channels, unassigned };
     dialog.showModal();
   }
 
   async play(dialog: HTMLDialogElement, selected?: Channel) {
-    if (!this.picker) return;
+    if (!this.picker || (!selected && !this.picker.channels.length)) return;
     const { game, channels } = this.picker;
     dialog.close();
     this.picker = undefined;

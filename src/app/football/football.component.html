@@ -50,8 +50,8 @@
       </div>
     }
     @for (game of live; track game.id) {
-      <article class="card-row live mb-2" [class.playable]="options(game).length && !players.has(game.id)"
-        (click)="options(game).length && choose(game, pickerDialog)">
+      <article class="card-row live mb-2" [class.playable]="(options(game).length || unassigned(game).length) && !players.has(game.id)"
+        (click)="(options(game).length || unassigned(game).length) && choose(game, pickerDialog)">
         <div class="meta d-flex justify-content-between align-items-center">
           <span>{{ leagues[game.league] }}</span>
           <strong>{{ game.league === 'darts' ? 'ON AIR' : game.live ? 'LIVE' : 'VORBERICHTE' }}</strong>
@@ -64,6 +64,8 @@
           } @else if (options(game).length) {
             <small class="muted text-truncate">{{ options(game).length }} {{ options(game).length === 1 ? "stream" : "streams" }}</small>
             <button class="watch btn btn-sm px-3 fw-bold" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Choose quality</button>
+          } @else if (unassigned(game).length) {
+            <button class="btn btn-sm btn-outline-light browse-pl" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Browse Premier League channels</button>
           } @else {
             <small class="muted">{{ matching ? 'Checking TV guide...' : deOnly ? 'No DE stream matched' : 'No stream matched' }}</small>
             <button class="btn btn-sm btn-outline-light" (click)="choose(game, pickerDialog)">Find channel</button>
@@ -89,6 +91,8 @@
                   {{ choices(game).length }} {{ choices(game).length === 1 ? "channel" : "channels" }}
                 </small>
                 <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Tune in</button>
+              } @else if (unassigned(game).length) {
+                <button class="btn btn-sm btn-outline-light browse-pl" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Browse Premier League channels</button>
               } @else {
                 <small class="muted">{{ matching ? 'Checking TV guide...' : 'Not in TV guide yet' }}</small>
                 <button class="btn btn-sm btn-outline-light" (click)="$event.stopPropagation(); choose(game, pickerDialog)">Find channel</button>
@@ -114,11 +118,17 @@
       @if (!options(choice.game).length && coverage(choice.game); as start) {
         <p class="muted small">Broadcast starts {{ start * 1000 | date:'HH:mm' }} – channel shows its current programme until then.</p>
       }
-      <button class="d-block w-100 text-start small mt-2 option auto" (click)="play(pickerDialog)">
+      <button *ngIf="choice.channels.length" class="d-block w-100 text-start small mt-2 option auto" (click)="play(pickerDialog)">
         <strong>Auto</strong> · Best available, retry on failure
       </button>
       @for (channel of choice.channels; track $index) {
         <button class="d-block w-100 text-start small mt-2 option manual" (click)="play(pickerDialog, channel)">{{ channel.name }}</button>
+      }
+      @if (choice.unassigned.length) {
+        <p class="small muted mt-3 mb-1">These Premier League listings don’t name the match. Choose a channel manually.</p>
+        @for (channel of choice.unassigned; track $index) {
+          <button class="d-block w-100 text-start small mt-2 option unassigned" (click)="play(pickerDialog, channel)">{{ channel.name }}</button>
+        }
       }
     }
   </dialog>

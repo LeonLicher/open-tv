@@ -732,7 +732,7 @@ fn is_football(title: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     static FOOTBALL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:bl|bundesliga|konferenz|fu(?:ß|ss)ball|football|soccer|champions league|ucl|dfb-pokal|premier league)\b").unwrap()
+        Regex::new(r"(?i)\b(?:pl|bl|bundesliga|konferenz|fu(?:ß|ss)ball|football|soccer|champions league|ucl|dfb-pokal|premier league)\b").unwrap()
     });
     FOOTBALL.is_match(title)
 }

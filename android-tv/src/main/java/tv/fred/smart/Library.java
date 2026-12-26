@@ -104,7 +104,15 @@ final class Library {
     /** How far ahead the guide is searched, so upcoming games can be tuned early. */
     static final long LOOKAHEAD = 24 * 3600;
 
-    record Game(String id, String league, long start, boolean live, Team home, Team away) {}
+    record Game(String id, String league, long start, boolean live, Team home, Team away, String venue) {
+        Game(String id, String league, long start, boolean live, Team home, Team away) {
+            this(id,league,start,live,home,away,"");
+        }
+        Game {
+            venue=normalize(venue).replace(" stadium "," stadion ");
+            if (venue.trim().length()<4 || Set.of(" stadion "," arena "," park ").contains(venue)) venue="";
+        }
+    }
 
     private static final Pattern DE = Pattern.compile("^(?:DE\\s*[:|]|\\[(?:[^\\]]+ )?DE\\])", Pattern.CASE_INSENSITIVE);
     static boolean german(Channel c) { return DE.matcher(c.name.trim()).find(); }
@@ -114,11 +122,11 @@ final class Library {
         if (s.contains(" bundesliga ") || s.contains(" bl ")) return "Bundesliga";
         if (s.contains(" champions league ") || s.contains(" ucl ")) return "Champions League";
         if (s.contains(" dfb pokal ")) return "DFB-Pokal";
-        if (s.contains(" premier league ")) return "Premier League";
+        if (s.contains(" premier league ") || s.startsWith(" pl ")) return "Premier League";
         return null;
     }
 
-    record Broadcast(Game game, boolean conference) {
+    record Broadcast(Game game, boolean conference, boolean unassigned) {
         String key() { return conference ? "conference:"+game.league+":"+game.start : game.id; }
     }
 
@@ -131,7 +139,19 @@ final class Library {
         if (conference && league==null) return null;
         String details=league==null || conference ? "" : normalize(show.text);
         boolean venue=("Bundesliga".equals(league) || "2. Bundesliga".equals(league)) && details.contains(" aus ");
+        boolean premier="Premier League".equals(league);
+        String stadiumText=premier ? details.replace(" stadium "," stadion ") : "";
         Game result=null;
+        if (premier && !conference) {
+            // Use the full ground name, since multiple clubs can share a city.
+            for (Game g : candidates) {
+                if (!league.equals(g.league) || show.start>g.start+1800 || show.stop<g.start-5400) continue;
+                if (g.venue.isEmpty() || !stadiumText.contains(g.venue)) continue;
+                if (result!=null) return null;
+                result=g;
+            }
+            if (result!=null) return new Broadcast(result,false,false);
+        }
         for (Game g : candidates) {
             // Later slots on the same day are replays, not the live broadcast.
             if ((league!=null && !league.equals(g.league)) || show.start>g.start+1800 || show.stop<g.start-5400) continue;
@@ -144,16 +164,21 @@ final class Library {
                 result=g;
             }
         }
+        boolean unassigned=false;
         // Generic slots such as "Bundesliga 26/27" name no teams. Accept one only when it
         // spans a whole match and exactly one fixture of that league kicks off inside it.
         if (result==null && !conference && league!=null && show.stop-show.start>=105*60
-            && !title.contains(" alle tore ") && !details.contains(" stadion") && !details.contains(" arena")) {
+            && !title.contains(" alle tore ") && !details.contains(" stadion") && !details.contains(" stadium ") && !details.contains(" arena")) {
             for (Game g : candidates) {
                 if (!league.equals(g.league) || show.start>g.start || show.stop<g.start+105*60) continue;
-                if (result!=null) return null;
+                if (result!=null) {
+                    if (!premier || result.start!=g.start || !Set.of("pl","premier league",
+                            "fussball premier league","fussball england premier league").contains(title.trim())) return null;
+                    unassigned=true;
+                }
                 result=g;
             }
         }
-        return result==null ? null : new Broadcast(result,conference);
+        return result==null ? null : new Broadcast(result,conference,unassigned);
     }
 }
